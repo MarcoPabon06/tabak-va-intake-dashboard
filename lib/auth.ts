@@ -36,6 +36,7 @@ export const authOptions: NextAuthOptions = {
           role: user.role,
           lob: user.lob || 'VA',
           permissions,
+          mustChangePassword: Boolean(user.must_change_password),
         }
       },
     }),
@@ -47,14 +48,18 @@ export const authOptions: NextAuthOptions = {
         token.id = user.id
         token.lob = (user as any).lob || 'VA'
         token.permissions = (user as any).permissions
+        token.mustChangePassword = Boolean((user as any).mustChangePassword)
       } else if (token.id) {
         try {
           const db = getDb()
-          const dbUser = db.prepare('SELECT role, lob, permissions FROM users WHERE id = ? AND active = 1').get(token.id) as any
+          const dbUser = db
+            .prepare('SELECT role, lob, permissions, must_change_password FROM users WHERE id = ? AND active = 1')
+            .get(token.id) as any
           if (dbUser) {
             token.role = dbUser.role
             token.lob = dbUser.lob || 'VA'
             token.permissions = parseUserPermissions(dbUser.role, dbUser.permissions)
+            token.mustChangePassword = Boolean(dbUser.must_change_password)
           }
         } catch {
           // Keep existing token if db check fails
@@ -68,6 +73,7 @@ export const authOptions: NextAuthOptions = {
         ;(session.user as any).id = token.id
         ;(session.user as any).lob = token.lob || 'VA'
         ;(session.user as any).permissions = token.permissions
+        ;(session.user as any).mustChangePassword = Boolean(token.mustChangePassword)
       }
       return session
     },

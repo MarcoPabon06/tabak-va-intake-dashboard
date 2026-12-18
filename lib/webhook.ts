@@ -9,6 +9,7 @@ export interface WebhookPayload {
     | 'document_issued'
     | 'document_reminder'
     | 'document_voided'
+    | 'password_reset'
     | 'test'
   title: string
   recipients: string
@@ -139,10 +140,10 @@ export async function sendPowerAutomateWebhook(payload: WebhookPayload): Promise
 /**
  * Gets base URL of application for dashboard links
  */
-function getAppBaseUrl(): string {
+export function getAppBaseUrl(): string {
   const db = getDb()
   const row = db.prepare("SELECT value FROM settings WHERE key = 'app_base_url'").get() as { value: string } | undefined
-  return row?.value || process.env.NEXTAUTH_URL || 'https://tabak-dashboard.up.railway.app'
+  return (row?.value || process.env.NEXTAUTH_URL || 'https://tabak-dashboard.up.railway.app').replace(/\/+$/, '')
 }
 
 /**
@@ -779,6 +780,56 @@ export async function sendDocumentVoidedWebhookNotification(params: {
     details: `Document "${documentTitle}" voided by ${voidedBy}. Reason: ${voidReason}`,
     link: ctaUrl,
     cta_label: '📂 Open Dashboard',
+    html_body: htmlBody,
+  })
+}
+
+/**
+ * Send Webhook for Self-Service or Admin-Initiated Password Reset Link
+ */
+export async function sendPasswordResetWebhookNotification(params: {
+  displayName: string
+  username: string
+  email: string
+  lob?: string
+  resetUrl: string
+  expiresMinutes: number
+  initiatedBy?: string
+}) {
+  const { displayName, username, email, lob, resetUrl, expiresMinutes, initiatedBy } = params
+  const title = `🔐 Password Reset Request — Tabak Team Dashboard`
+  const subtitle = initiatedBy
+    ? `An administrator (${initiatedBy}) generated a secure password reset link for your account.`
+    : `We received a request to reset the password for your Tabak Team Dashboard account.`
+
+  const htmlBody = buildHtmlEmail({
+    accentColor: '#b82105',
+    badgeText: '🔐 Account Security · Password Reset',
+    title,
+    subtitle,
+    agentName: displayName,
+    fields: [
+      { label: 'Account Holder', value: displayName, isBold: true },
+      { label: 'Username', value: username, isBold: true },
+      { label: 'Link Validity', value: `Single-use · Expires in ${expiresMinutes} minutes`, isBold: true, color: '#b45309' },
+      {
+        label: 'Security Notice',
+        value: 'If you did not request this reset, you can safely ignore this email — your current password will remain unchanged.',
+      },
+    ],
+    ctaLabel: '🔑 Reset My Password',
+    ctaUrl: resetUrl,
+  })
+
+  return sendPowerAutomateWebhook({
+    event_type: 'password_reset',
+    title,
+    recipients: email,
+    agent_name: displayName,
+    lob: lob || 'VA',
+    details: `Password reset link requested for ${displayName} (${username}). Expires in ${expiresMinutes} minutes.`,
+    link: resetUrl,
+    cta_label: '🔑 Reset My Password',
     html_body: htmlBody,
   })
 }

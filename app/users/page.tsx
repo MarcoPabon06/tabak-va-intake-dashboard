@@ -25,7 +25,25 @@ interface User {
   active: number
   lob?: string
   permissions?: string | null
+  must_change_password?: number
   created_at: string
+}
+
+interface HardResetTarget {
+  id: number
+  username: string
+  display_name: string
+  email?: string | null
+  tab: 'link' | 'temp'
+  pwd: string
+  requireChange: boolean
+  showPwd: boolean
+  generatedLink?: string
+  linkExpiresMinutes?: number
+  linkStatusMsg?: string
+  linkError?: string
+  generatingLink?: boolean
+  copied?: 'link' | 'pwd' | null
 }
 
 const DEFAULT_QA_PERMISSIONS: UserPermissions = {
@@ -66,11 +84,12 @@ export default function UsersPage() {
     display_name: '',
     role: 'regular',
     lob: 'VA',
+    must_change_password: true,
     permissions: DEFAULT_ADMIN_PERMISSIONS,
   })
 
   const [editPermsUser, setEditPermsUser] = useState<{ id: number; username: string; role: string; perms: UserPermissions } | null>(null)
-  const [resetPwd, setResetPwd] = useState<{ id: number; pwd: string } | null>(null)
+  const [resetPwd, setResetPwd] = useState<HardResetTarget | null>(null)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
@@ -144,7 +163,7 @@ export default function UsersPage() {
     setSaving(false)
     if (res.ok) {
       showMsg('success', `User "${newUser.username}" created successfully.`)
-      setNewUser({ username: '', email: '', password: '', display_name: '', role: 'regular', lob: 'VA', permissions: DEFAULT_ADMIN_PERMISSIONS })
+      setNewUser({ username: '', email: '', password: '', display_name: '', role: 'regular', lob: 'VA', must_change_password: true, permissions: DEFAULT_ADMIN_PERMISSIONS })
       setShowAdd(false)
       fetchUsers()
     } else {
@@ -232,18 +251,119 @@ export default function UsersPage() {
     }
   }
 
+  function generateSecureTempPassword(): string {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+    const lower = 'abcdefghijkmnopqrstuvwxyz'
+    const digits = '23456789'
+    const symbols = '!@#$%&*'
+    const all = upper + lower + digits
+    const randomIndex = (max: number) => {
+      const buf = new Uint32Array(1)
+      window.crypto.getRandomValues(buf)
+      return buf[0] % max
+    }
+    const pick = (s: string) => s[randomIndex(s.length)]
+    const chars = [
+      pick(upper), pick(upper),
+      pick(lower), pick(lower), pick(lower),
+      pick(digits), pick(digits), pick(digits),
+      pick(symbols),
+      pick(all), pick(all), pick(all),
+    ]
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = randomIndex(i + 1)
+      ;[chars[i], chars[j]] = [chars[j], chars[i]]
+    }
+    return chars.join('')
+  }
+
+  async function doGenerateResetLink(sendEmail: boolean) {
+    if (!resetPwd) return
+    setResetPwd((prev) =>
+      prev ? { ...prev, generatingLink: true, linkError: '', linkStatusMsg: '' } : null
+    )
+    try {
+      const res = await fetch('/api/users/reset-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId: resetPwd.id, sendEmail }),
+      })
+      const json = await res.json()
+      if (!res.ok) {
+        setResetPwd((prev) =>
+          prev ? { ...prev, generatingLink: false, linkError: json.error || 'Failed to generate reset link.' } : null
+        )
+        return
+      }
+
+      let statusMsg = `Single-use reset link generated (valid for ${json.expiresMinutes || 30} minutes).`
+      if (sendEmail) {
+        if (json.emailSent) {
+          statusMsg = `Reset link emailed to ${json.userEmail} and ready to copy below (valid ${json.expiresMinutes || 30} min).`
+        } else if (json.emailError) {
+          statusMsg = `Link generated, but email could not be sent (${json.emailError}). Copy and share the link manually below.`
+        }
+      }
+
+      setResetPwd((prev) =>
+        prev
+          ? {
+              ...prev,
+              generatingLink: false,
+              generatedLink: json.resetUrl,
+              linkExpiresMinutes: json.expiresMinutes || 30,
+              linkStatusMsg: statusMsg,
+              linkError: '',
+            }
+          : null
+      )
+    } catch {
+      setResetPwd((prev) =>
+        prev ? { ...prev, generatingLink: false, linkError: 'Network error generating reset link.' } : null
+      )
+    }
+  }
+
+  async function copyToClipboard(text: string, kind: 'link' | 'pwd') {
+    try {
+      await navigator.clipboard.writeText(text)
+      setResetPwd((prev) => (prev ? { ...prev, copied: kind } : null))
+      setTimeout(() => {
+        setResetPwd((prev) => (prev && prev.copied === kind ? { ...prev, copied: null } : prev))
+      }, 2200)
+    } catch {
+      showMsg('error', 'Unable to copy automatically. Please copy manually.')
+    }
+  }
+
   async function doResetPassword() {
     if (!resetPwd?.pwd) return
+    if (resetPwd.pwd.length < 8) {
+      setResetPwd((prev) =>
+        prev ? { ...prev, linkError: 'Temporary password must be at least 8 characters long.' } : null
+      )
+      return
+    }
     setSaving(true)
     const res = await fetch('/api/users', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: resetPwd.id, password: resetPwd.pwd }),
+      body: JSON.stringify({
+        id: resetPwd.id,
+        password: resetPwd.pwd,
+        must_change_password: resetPwd.requireChange,
+      }),
     })
     setSaving(false)
     if (res.ok) {
-      showMsg('success', 'Password updated.')
+      showMsg(
+        'success',
+        resetPwd.requireChange
+          ? `Temporary password saved for ${resetPwd.display_name}. They will be required to choose a new password on next login.`
+          : `Password updated for ${resetPwd.display_name}.`
+      )
       setResetPwd(null)
+      fetchUsers()
     } else {
       showMsg('error', 'Failed to update password.')
     }
@@ -316,6 +436,15 @@ export default function UsersPage() {
                   </select>
                 </div>
               </div>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginTop: 12, fontSize: 13, color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={newUser.must_change_password}
+                  onChange={(e) => setNewUser({ ...newUser, must_change_password: e.target.checked })}
+                />
+                <span>🔐 Require user to set a new personal password on first sign-in</span>
+              </label>
 
               {/* Permission Configurator Matrix for Admin role */}
               {newUser.role === 'admin' && (
@@ -462,17 +591,293 @@ export default function UsersPage() {
             </div>
           )}
 
-          {/* Reset password modal */}
+          {/* Admin Hard Reset Modal */}
           {resetPwd && (
-            <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <div className="glass-card" style={{ padding: '28px 32px', maxWidth: 420, width: '90%' }}>
-                <h2 style={{ fontSize: 16, fontWeight: 700, marginBottom: 16 }}>Reset Password</h2>
-                <label className="field-label">New Password</label>
-                <input id="reset-password-input" type="password" className="input-field" placeholder="New password" value={resetPwd.pwd} onChange={(e) => setResetPwd({ ...resetPwd, pwd: e.target.value })} style={{ marginBottom: 16 }} />
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button id="btn-confirm-reset" className="btn-primary" onClick={doResetPassword} disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
-                  <button className="btn-secondary" onClick={() => setResetPwd(null)}>Cancel</button>
+            <div
+              style={{
+                position: 'fixed',
+                inset: 0,
+                background: 'rgba(0,0,0,0.72)',
+                backdropFilter: 'blur(6px)',
+                zIndex: 100,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: 20,
+              }}
+              onClick={() => setResetPwd(null)}
+            >
+              <div
+                className="glass-card fade-in"
+                style={{
+                  padding: '26px 30px',
+                  maxWidth: 520,
+                  width: '100%',
+                  background: '#0a1628',
+                  border: '1px solid rgba(255,255,255,0.14)',
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 14 }}>
+                  <div>
+                    <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>🔐 Admin Hard Reset</h2>
+                    <p style={{ color: 'var(--text-secondary)', fontSize: 13, margin: '4px 0 0' }}>
+                      Account: <strong style={{ color: '#fff' }}>{resetPwd.display_name}</strong>{' '}
+                      <span style={{ fontFamily: 'monospace', fontSize: 12 }}>({resetPwd.username})</span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setResetPwd(null)}
+                    style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontSize: 18, cursor: 'pointer' }}
+                  >
+                    ✕
+                  </button>
                 </div>
+
+                {/* Mode tabs */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 8,
+                    marginBottom: 18,
+                    padding: 4,
+                    borderRadius: 10,
+                    background: 'rgba(255,255,255,0.04)',
+                    border: '1px solid rgba(255,255,255,0.08)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setResetPwd({ ...resetPwd, tab: 'link', linkError: '' })}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      background: resetPwd.tab === 'link' ? 'var(--accent-primary, #b82105)' : 'transparent',
+                      color: resetPwd.tab === 'link' ? '#fff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    🔗 One-Time Reset Link
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResetPwd({ ...resetPwd, tab: 'temp', linkError: '' })}
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: 8,
+                      border: 'none',
+                      cursor: 'pointer',
+                      fontSize: 12.5,
+                      fontWeight: 700,
+                      background: resetPwd.tab === 'temp' ? 'var(--accent-primary, #b82105)' : 'transparent',
+                      color: resetPwd.tab === 'temp' ? '#fff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    🔑 Temporary Password
+                  </button>
+                </div>
+
+                {resetPwd.tab === 'link' ? (
+                  <div>
+                    <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5, marginTop: 0, marginBottom: 16 }}>
+                      <strong>Best for privacy:</strong> Generates a single-use link valid for <strong>30 minutes</strong>. The rep sets their own new password directly—no admin ever sees it.
+                    </p>
+
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        disabled={resetPwd.generatingLink}
+                        onClick={() => doGenerateResetLink(false)}
+                        style={{ flex: 1, fontSize: 13 }}
+                      >
+                        {resetPwd.generatingLink ? 'Generating…' : '🔗 Generate Copyable Link'}
+                      </button>
+                      {resetPwd.email && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          disabled={resetPwd.generatingLink}
+                          onClick={() => doGenerateResetLink(true)}
+                          style={{ flex: 1, fontSize: 13, borderColor: 'rgba(16,185,129,0.4)', color: '#34d399' }}
+                        >
+                          📧 Generate & Email Link
+                        </button>
+                      )}
+                    </div>
+
+                    {!resetPwd.email && (
+                      <div style={{ fontSize: 11.5, color: '#fbbf24', marginBottom: 12 }}>
+                        ℹ️ No Work Email is configured for this user — generate a link above and paste it directly to them in Teams.
+                      </div>
+                    )}
+
+                    {resetPwd.linkError && (
+                      <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 12px', fontSize: 12.5, color: '#f87171', marginBottom: 12 }}>
+                        ❌ {resetPwd.linkError}
+                      </div>
+                    )}
+
+                    {resetPwd.generatedLink && (
+                      <div style={{ background: 'rgba(16,185,129,0.08)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: 10, padding: 14, marginBottom: 14 }}>
+                        {resetPwd.linkStatusMsg && (
+                          <div style={{ fontSize: 12, color: '#34d399', fontWeight: 600, marginBottom: 10 }}>
+                            ✅ {resetPwd.linkStatusMsg}
+                          </div>
+                        )}
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <input
+                            type="text"
+                            readOnly
+                            value={resetPwd.generatedLink}
+                            className="input-field"
+                            style={{ margin: 0, fontSize: 11.5, fontFamily: 'monospace', flex: 1 }}
+                            onFocus={(e) => e.target.select()}
+                          />
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ padding: '8px 14px', fontSize: 12, flexShrink: 0 }}
+                            onClick={() => copyToClipboard(resetPwd.generatedLink!, 'link')}
+                          >
+                            {resetPwd.copied === 'link' ? '✓ Copied!' : '📋 Copy'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                      <button type="button" className="btn-secondary" onClick={() => setResetPwd(null)}>
+                        Close
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div>
+                    <p style={{ fontSize: 13, color: 'var(--text-secondary)', lineHeight: 1.5, marginTop: 0, marginBottom: 14 }}>
+                      Assign a temporary password immediately. With forced change enabled, the rep must create their own personal password the moment they sign in.
+                    </p>
+
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                      <label className="field-label" style={{ marginBottom: 0 }}>Temporary Password</label>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setResetPwd({
+                            ...resetPwd,
+                            pwd: generateSecureTempPassword(),
+                            showPwd: true,
+                            linkError: '',
+                          })
+                        }
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          color: '#60a5fa',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          padding: 0,
+                        }}
+                      >
+                        🎲 Generate Strong Password
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+                      <div style={{ position: 'relative', flex: 1 }}>
+                        <input
+                          id="reset-password-input"
+                          type={resetPwd.showPwd ? 'text' : 'password'}
+                          className="input-field"
+                          placeholder="Min. 8 characters"
+                          value={resetPwd.pwd}
+                          onChange={(e) => setResetPwd({ ...resetPwd, pwd: e.target.value, linkError: '' })}
+                          style={{ marginBottom: 0, paddingRight: 38, fontFamily: resetPwd.showPwd ? 'monospace' : 'inherit' }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setResetPwd({ ...resetPwd, showPwd: !resetPwd.showPwd })}
+                          style={{
+                            position: 'absolute',
+                            right: 8,
+                            top: '50%',
+                            transform: 'translateY(-50%)',
+                            background: 'none',
+                            border: 'none',
+                            color: 'var(--text-muted)',
+                            cursor: 'pointer',
+                            fontSize: 14,
+                          }}
+                        >
+                          {resetPwd.showPwd ? '🙈' : '👁️'}
+                        </button>
+                      </div>
+                      {resetPwd.pwd && (
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: '0 12px', fontSize: 12, flexShrink: 0 }}
+                          onClick={() => copyToClipboard(resetPwd.pwd, 'pwd')}
+                        >
+                          {resetPwd.copied === 'pwd' ? '✓ Copied' : '📋 Copy'}
+                        </button>
+                      )}
+                    </div>
+
+                    <label
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                        fontSize: 12.5,
+                        color: 'var(--text-secondary)',
+                        cursor: 'pointer',
+                        marginBottom: 16,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        background: 'rgba(245, 158, 11, 0.06)',
+                        border: '1px solid rgba(245, 158, 11, 0.25)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={resetPwd.requireChange}
+                        onChange={(e) => setResetPwd({ ...resetPwd, requireChange: e.target.checked })}
+                        style={{ marginTop: 2 }}
+                      />
+                      <span>
+                        <strong style={{ color: '#fbbf24' }}>Require password change on next login</strong>
+                        <br />
+                        <span style={{ fontSize: 11.5 }}>Recommended: forces the user to pick a private permanent password immediately after signing in.</span>
+                      </span>
+                    </label>
+
+                    {resetPwd.linkError && (
+                      <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 12px', fontSize: 12.5, color: '#f87171', marginBottom: 14 }}>
+                        ❌ {resetPwd.linkError}
+                      </div>
+                    )}
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10 }}>
+                      <button type="button" className="btn-secondary" onClick={() => setResetPwd(null)}>Cancel</button>
+                      <button
+                        id="btn-confirm-reset"
+                        type="button"
+                        className="btn-primary"
+                        onClick={doResetPassword}
+                        disabled={saving || !resetPwd.pwd}
+                      >
+                        {saving ? 'Saving…' : 'Apply Temporary Password'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
@@ -589,9 +994,26 @@ export default function UsersPage() {
                           </select>
                         </td>
                         <td>
-                          <span className={user.active ? 'badge badge-success' : 'badge badge-danger'}>
-                            {user.active ? 'Active' : 'Inactive'}
-                          </span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                            <span className={user.active ? 'badge badge-success' : 'badge badge-danger'}>
+                              {user.active ? 'Active' : 'Inactive'}
+                            </span>
+                            {user.must_change_password === 1 && (
+                              <span
+                                className="badge"
+                                title="User must choose a new password on next login"
+                                style={{
+                                  background: 'rgba(245, 158, 11, 0.14)',
+                                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                                  color: '#fbbf24',
+                                  fontSize: 10,
+                                  padding: '1px 6px',
+                                }}
+                              >
+                                🔑 Temp Pwd
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td style={{ color: 'var(--text-muted)', fontSize: 13 }}>
                           {user.created_at ? new Date(user.created_at).toLocaleDateString() : '—'}
@@ -611,9 +1033,20 @@ export default function UsersPage() {
                               id={`btn-reset-pwd-${user.id}`}
                               className="btn-secondary"
                               style={{ fontSize: 12, padding: '5px 12px' }}
-                              onClick={() => setResetPwd({ id: user.id, pwd: '' })}
+                              onClick={() =>
+                                setResetPwd({
+                                  id: user.id,
+                                  username: user.username,
+                                  display_name: user.display_name || user.username,
+                                  email: user.email,
+                                  tab: 'link',
+                                  pwd: '',
+                                  requireChange: true,
+                                  showPwd: false,
+                                })
+                              }
                             >
-                              Reset Password
+                              🔐 Hard Reset
                             </button>
                             <button
                               id={`btn-toggle-${user.id}`}

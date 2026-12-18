@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useSession, signOut } from 'next-auth/react'
 import NotificationBell from '@/components/NotificationBell'
+import ChangePasswordModal from '@/components/ChangePasswordModal'
 
 const AGENT_COLORS: Record<string, string> = {
   'Daniel Castillo': '#b82105',
@@ -43,6 +44,7 @@ export default function Navigation() {
 
   const userName = session?.user?.name || 'User'
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false)
 
   // Auto-close mobile drawer on route change
   useEffect(() => {
@@ -315,16 +317,34 @@ export default function Navigation() {
             </div>
             <NotificationBell />
           </div>
-          <button
-            id="btn-signout"
-            className="btn-secondary"
-            style={{ width: '100%', fontSize: 13 }}
-            onClick={() => signOut({ callbackUrl: '/login' })}
-          >
-            Sign Out
-          </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button
+              id="btn-change-password"
+              type="button"
+              className="btn-secondary"
+              style={{ width: '100%', fontSize: 12.5, padding: '8px 12px' }}
+              onClick={() => {
+                setMobileMenuOpen(false)
+                setShowChangePasswordModal(true)
+              }}
+            >
+              🔑 Change Password
+            </button>
+            <button
+              id="btn-signout"
+              className="btn-secondary"
+              style={{ width: '100%', fontSize: 13 }}
+              onClick={() => signOut({ callbackUrl: '/login' })}
+            >
+              Sign Out
+            </button>
+          </div>
         </div>
       </aside>
+
+      {showChangePasswordModal && (
+        <ChangePasswordModal onClose={() => setShowChangePasswordModal(false)} />
+      )}
     </>
   )
 }

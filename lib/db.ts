@@ -52,8 +52,23 @@ function initSchema(db: Database.Database) {
       active INTEGER DEFAULT 1,
       lob TEXT DEFAULT 'VA' CHECK(lob IN ('VA', 'SSD', 'APPS')),
       permissions TEXT,
+      must_change_password INTEGER DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS password_reset_tokens (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL,
+      token_hash TEXT UNIQUE NOT NULL,
+      expires_at TEXT NOT NULL,
+      used_at TEXT,
+      created_by TEXT DEFAULT 'self',
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_pwd_reset_hash ON password_reset_tokens(token_hash);
+    CREATE INDEX IF NOT EXISTS idx_pwd_reset_user ON password_reset_tokens(user_id);
 
     CREATE TABLE IF NOT EXISTS agents (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -673,6 +688,13 @@ function initSchema(db: Database.Database) {
       `)
       db.pragma('foreign_keys = ON')
       console.log('[db] Migrated users table to include permissions column & superadmin/admin/qa role CHECK constraints')
+    }
+
+    const updatedUserCols = db.prepare("PRAGMA table_info(users)").all() as { name: string }[]
+    const hasMustChange = updatedUserCols.some(c => c.name === 'must_change_password')
+    if (!hasMustChange) {
+      db.exec("ALTER TABLE users ADD COLUMN must_change_password INTEGER DEFAULT 0")
+      console.log('[db] Added must_change_password column to users table')
     }
   } catch (e: any) {
     console.error('Failed to migrate users schema:', e.message)

@@ -1,6 +1,7 @@
 'use client'
 
 import { SessionProvider } from 'next-auth/react'
+import MustChangePasswordGuard from '@/components/MustChangePasswordGuard'
 import './globals.css'
 
 export default function RootLayout({
@@ -21,7 +22,10 @@ export default function RootLayout({
         />
       </head>
       <body>
-        <SessionProvider>{children}</SessionProvider>
+        <SessionProvider>
+          <MustChangePasswordGuard />
+          {children}
+        </SessionProvider>
       </body>
     </html>
   )

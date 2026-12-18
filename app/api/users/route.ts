@@ -3,6 +3,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import getDb from '@/lib/db'
 import bcrypt from 'bcryptjs'
+import { invalidateUserResetTokens } from '@/lib/password'
 
 // GET /api/users
 export async function GET(req: NextRequest) {
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
 
   const db = getDb()
   const users = db
-    .prepare('SELECT id, username, email, display_name, role, active, lob, permissions, created_at FROM users ORDER BY id')
+    .prepare('SELECT id, username, email, display_name, role, active, lob, permissions, must_change_password, created_at FROM users ORDER BY id')
     .all()
 
   return NextResponse.json(users)
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json()
-  const { username, email, password, role, display_name, lob, permissions } = body
+  const { username, email, password, role, display_name, lob, permissions, must_change_password } = body
 
   if (!username || !password || !role) {
     return NextResponse.json({ error: 'Missing required fields' }, { status: 400 })
@@ -48,9 +49,18 @@ export async function POST(req: NextRequest) {
   try {
     const result = db
       .prepare(
-        'INSERT INTO users (username, email, password_hash, role, display_name, lob, permissions) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        'INSERT INTO users (username, email, password_hash, role, display_name, lob, permissions, must_change_password) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
       )
-      .run(username, email || null, hash, role, display_name || username, userLob, permissionsJson)
+      .run(
+        username,
+        email || null,
+        hash,
+        role,
+        display_name || username,
+        userLob,
+        permissionsJson,
+        must_change_password ? 1 : 0
+      )
 
     // Sync to agents table: auto-add as active agent
     const actualDisplayName = (display_name || username).trim()
@@ -75,7 +85,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   const body = await req.json()
-  const { id, password, active, role, display_name, email, lob, permissions } = body
+  const { id, password, must_change_password, active, role, display_name, email, lob, permissions } = body
 
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
@@ -83,7 +93,18 @@ export async function PATCH(req: NextRequest) {
 
   if (password) {
     const hash = await bcrypt.hash(password, 10)
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, id)
+    const forceChange = must_change_password !== undefined ? (must_change_password ? 1 : 0) : 0
+    db.prepare('UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?').run(
+      hash,
+      forceChange,
+      id
+    )
+    invalidateUserResetTokens(Number(id))
+  } else if (must_change_password !== undefined) {
+    db.prepare('UPDATE users SET must_change_password = ? WHERE id = ?').run(
+      must_change_password ? 1 : 0,
+      id
+    )
   }
 
   // Get display name of the user being modified

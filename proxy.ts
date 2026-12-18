@@ -9,6 +9,11 @@ export default withAuth(
     const role = token?.role || 'regular'
     const perms = token?.permissions
 
+    // Force password change before allowing access to any dashboard route
+    if (token?.mustChangePassword && !pathname.startsWith('/change-password')) {
+      return NextResponse.redirect(new URL('/change-password', req.url))
+    }
+
     // Superadmins and Master users have unrestricted access
     if (role === 'master' || role === 'superadmin') {
       return NextResponse.next()
@@ -46,5 +51,20 @@ export default withAuth(
 )
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/va-tracker/:path*', '/entry/:path*', '/users/:path*', '/import/:path*', '/settings/:path*'],
+  matcher: [
+    '/dashboard/:path*',
+    '/va-tracker/:path*',
+    '/ssd-tracker/:path*',
+    '/apps-team/:path*',
+    '/entry/:path*',
+    '/users/:path*',
+    '/import/:path*',
+    '/settings/:path*',
+    '/qa/:path*',
+    '/qa-entry/:path*',
+    '/coaching/:path*',
+    '/time-off/:path*',
+    '/guide/:path*',
+    '/change-password/:path*',
+  ],
 }
