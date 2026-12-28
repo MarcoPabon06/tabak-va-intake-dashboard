@@ -36,6 +36,7 @@ interface SsdSummary {
   paper_sent: number
   pending_signatures: number
   signed_esigns: number
+  pending_review?: number
   sent_rfc: number
   rescheduled: number
   crh_count: number
@@ -83,7 +84,7 @@ export default function SSDTrackerPage() {
 
   const [trackerMode, setTrackerMode] = useState<'leads' | 'converted'>('leads')
 
-  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'signed' | 'rfc' | 'rescheduled' | 'refused'>('all')
+  const [activeTab, setActiveTab] = useState<'all' | 'pending' | 'signed' | 'pending_review' | 'rfc' | 'rescheduled' | 'refused'>('all')
 
   const [entries, setEntries] = useState<SSDLeadRecord[]>([])
   const [summary, setSummary] = useState<SsdSummary | null>(null)
@@ -170,6 +171,8 @@ export default function SSDTrackerPage() {
         params.set('status', 'Pending')
       } else if (activeTab === 'signed') {
         params.set('status', 'Signed')
+      } else if (activeTab === 'pending_review') {
+        params.set('status', 'Pending Review')
       } else if (activeTab === 'rfc') {
         params.set('status', 'Sent RFC')
       } else if (activeTab === 'rescheduled') {
@@ -566,6 +569,8 @@ export default function SSDTrackerPage() {
     switch (status) {
       case 'Signed E-Sign':
         return <span style={{ background: 'rgba(16,185,129,0.18)', color: '#34d399', border: '1px solid rgba(16,185,129,0.4)', padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700 }}>✅ Signed E-Sign</span>
+      case 'Intake Complete - Pending Review':
+        return <span style={{ background: 'rgba(99,102,241,0.18)', color: '#a5b4fc', border: '1px solid rgba(99,102,241,0.45)', padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700 }}>📋 Intake Complete - Pending Review</span>
       case 'Sent E-Sign':
         return <span style={{ background: 'rgba(59,130,246,0.18)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.4)', padding: '3px 8px', borderRadius: 6, fontSize: 11, fontWeight: 700 }}>⏳ Sent E-Sign</span>
       case 'Paper Retainer Sent':
@@ -775,6 +780,12 @@ export default function SSDTrackerPage() {
               <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>Signed Rate: <strong>{summary.signed_success_rate}%</strong></div>
             </div>
 
+            <div className="glass-card" style={{ padding: '16px 20px', borderLeft: '4px solid #6366f1' }}>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase', marginBottom: 4 }}>Pending Review</div>
+              <div style={{ fontSize: 26, fontWeight: 800, color: '#a5b4fc' }}>{summary.pending_review || 0}</div>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 4 }}>Intake Complete</div>
+            </div>
+
             <div className="glass-card" style={{ padding: '16px 20px', borderLeft: '4px solid #8b5cf6' }}>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600, textTransform: 'uppercase', marginBottom: 4 }}>Sent RFC</div>
               <div style={{ fontSize: 26, fontWeight: 800, color: '#c084fc' }}>{summary.sent_rfc}</div>
@@ -871,6 +882,13 @@ export default function SSDTrackerPage() {
               onClick={() => setActiveTab('signed')}
             >
               ✅ Signed Retainers ({summary?.signed_esigns || 0})
+            </button>
+            <button
+              className={`btn-secondary ${activeTab === 'pending_review' ? 'btn-primary' : ''}`}
+              style={{ background: activeTab === 'pending_review' ? '#6366f1' : 'transparent', border: 'none', padding: '7px 14px', fontSize: 13, fontWeight: 600, color: activeTab === 'pending_review' ? '#fff' : 'var(--text-secondary)' }}
+              onClick={() => setActiveTab('pending_review')}
+            >
+              📋 Pending Review ({summary?.pending_review || 0})
             </button>
             <button
               className={`btn-secondary ${activeTab === 'rfc' ? 'btn-primary' : ''}`}

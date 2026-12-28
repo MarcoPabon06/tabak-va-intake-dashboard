@@ -43,6 +43,7 @@ function parseDateString(dateVal: any): string {
 
 function normalizeStatus(raw: string): string {
   const norm = raw.trim().toLowerCase()
+  if (norm.includes('intake complete') || norm.includes('pending review')) return 'Intake Complete - Pending Review'
   if (norm.includes('resched') || norm.includes('appointment')) return 'Appointment Rescheduled'
   if (norm.includes('paper') && norm.includes('retainer')) return 'Paper Retainer Sent'
   if (norm.includes('signed') || norm.includes('signed e-sign')) return 'Signed E-Sign'

@@ -273,6 +273,7 @@ function initSchema(db: Database.Database) {
         'Sent E-Sign',
         'Paper Retainer Sent',
         'Signed E-Sign',
+        'Intake Complete - Pending Review',
         'Client Refused Help',
         'Case Rejected',
         'Sent RFC',
@@ -698,6 +699,70 @@ function initSchema(db: Database.Database) {
     }
   } catch (e: any) {
     console.error('Failed to migrate users schema:', e.message)
+  }
+
+  // Migrate ssd_lead_records schema if it lacks 'Intake Complete - Pending Review' in CHECK constraint
+  try {
+    const ssdTableInfo = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ssd_lead_records'").get() as { sql: string } | undefined
+    if (ssdTableInfo && ssdTableInfo.sql && !ssdTableInfo.sql.includes('Intake Complete - Pending Review')) {
+      db.pragma('foreign_keys = OFF')
+      db.exec(`
+        CREATE TABLE ssd_lead_records_tmp (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          rep_name TEXT NOT NULL,
+          rep_username TEXT NOT NULL,
+          client_name TEXT NOT NULL,
+          lead_id TEXT,
+          date TEXT NOT NULL,
+          status TEXT NOT NULL CHECK(status IN (
+            'Sent E-Sign',
+            'Paper Retainer Sent',
+            'Signed E-Sign',
+            'Intake Complete - Pending Review',
+            'Client Refused Help',
+            'Case Rejected',
+            'Sent RFC',
+            'Appointment Rescheduled'
+          )),
+          claim_type TEXT,
+          outcome_reason TEXT,
+          other_reason_notes TEXT,
+          signed_at TEXT,
+          converted_at TEXT,
+          is_converted INTEGER DEFAULT 0,
+          import_batch_id TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          updated_at TEXT DEFAULT (datetime('now')),
+          last_edited_by TEXT
+        );
+        INSERT INTO ssd_lead_records_tmp (
+          id, rep_name, rep_username, client_name, lead_id, date, status,
+          claim_type, outcome_reason, other_reason_notes, signed_at, converted_at,
+          is_converted, import_batch_id, created_at, updated_at, last_edited_by
+        )
+        SELECT
+          id, rep_name, rep_username, client_name, lead_id, date, status,
+          claim_type, outcome_reason, other_reason_notes, signed_at, converted_at,
+          is_converted, import_batch_id, created_at, updated_at, last_edited_by
+        FROM ssd_lead_records;
+        DROP TABLE ssd_lead_records;
+        ALTER TABLE ssd_lead_records_tmp RENAME TO ssd_lead_records;
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_date ON ssd_lead_records(date);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_rep ON ssd_lead_records(rep_username);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_date_rep ON ssd_lead_records(date, rep_username);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_date_repname ON ssd_lead_records(date, rep_name);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_status_date ON ssd_lead_records(status, date);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_status ON ssd_lead_records(status);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_lead_id ON ssd_lead_records(lead_id);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_claim_type ON ssd_lead_records(claim_type);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_converted ON ssd_lead_records(is_converted, date);
+        CREATE INDEX IF NOT EXISTS idx_ssd_leads_batch_id ON ssd_lead_records(import_batch_id);
+      `)
+      db.pragma('foreign_keys = ON')
+      console.log('[db] Migrated ssd_lead_records table to include Intake Complete - Pending Review status')
+    }
+  } catch (e: any) {
+    console.error('Failed to migrate ssd_lead_records schema:', e.message)
   }
 
   // Retroactive PII Anonymization & Scheduled Callbacks Table Purge

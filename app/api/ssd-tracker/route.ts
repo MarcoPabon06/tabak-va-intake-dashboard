@@ -106,6 +106,8 @@ export async function GET(req: NextRequest) {
         query += ` AND status IN ('Client Refused Help', 'Case Rejected')`
       } else if (statusFilter === 'Signed') {
         query += ` AND status = 'Signed E-Sign'`
+      } else if (statusFilter === 'Pending Review') {
+        query += ` AND status = 'Intake Complete - Pending Review'`
       } else if (statusFilter === 'Sent RFC') {
         query += ` AND status = 'Sent RFC'`
       } else if (statusFilter === 'Rescheduled') {
@@ -157,6 +159,7 @@ export async function GET(req: NextRequest) {
         SUM(CASE WHEN status = 'Sent E-Sign' AND SUBSTR(date, 1, 10) >= ? AND SUBSTR(date, 1, 10) <= ? THEN 1 ELSE 0 END) as sent_esigns,
         SUM(CASE WHEN status = 'Paper Retainer Sent' AND SUBSTR(date, 1, 10) >= ? AND SUBSTR(date, 1, 10) <= ? THEN 1 ELSE 0 END) as paper_sent,
         SUM(CASE WHEN status = 'Signed E-Sign' AND COALESCE(NULLIF(SUBSTR(signed_at, 1, 10), ''), SUBSTR(date, 1, 10)) >= ? AND COALESCE(NULLIF(SUBSTR(signed_at, 1, 10), ''), SUBSTR(date, 1, 10)) <= ? THEN 1 ELSE 0 END) as signed_esigns,
+        SUM(CASE WHEN status = 'Intake Complete - Pending Review' AND SUBSTR(date, 1, 10) >= ? AND SUBSTR(date, 1, 10) <= ? THEN 1 ELSE 0 END) as pending_review,
         SUM(CASE WHEN status = 'Sent RFC' AND SUBSTR(date, 1, 10) >= ? AND SUBSTR(date, 1, 10) <= ? THEN 1 ELSE 0 END) as sent_rfc,
         SUM(CASE WHEN status = 'Appointment Rescheduled' AND SUBSTR(date, 1, 10) >= ? AND SUBSTR(date, 1, 10) <= ? THEN 1 ELSE 0 END) as rescheduled,
         SUM(CASE WHEN status = 'Client Refused Help' AND SUBSTR(date, 1, 10) >= ? AND SUBSTR(date, 1, 10) <= ? THEN 1 ELSE 0 END) as crh_count,
@@ -175,6 +178,7 @@ export async function GET(req: NextRequest) {
       effectiveFrom, effectiveTo,
       effectiveFrom, effectiveTo,
       effectiveFrom, effectiveTo,
+      effectiveFrom, effectiveTo,
       ...metricsParams,
       effectiveFrom, effectiveTo,
       effectiveFrom, effectiveTo
@@ -185,6 +189,7 @@ export async function GET(req: NextRequest) {
     const paperSent = aggStats.paper_sent || 0
     const pendingSignatures = sentEsigns + paperSent
     const signedEsigns = aggStats.signed_esigns || 0
+    const pendingReview = aggStats.pending_review || 0
     const sentRfc = aggStats.sent_rfc || 0
     const rescheduled = aggStats.rescheduled || 0
     const crhCount = aggStats.crh_count || 0
@@ -290,6 +295,7 @@ export async function GET(req: NextRequest) {
         paper_sent: paperSent,
         pending_signatures: pendingSignatures,
         signed_esigns: signedEsigns,
+        pending_review: pendingReview,
         sent_rfc: sentRfc,
         rescheduled: rescheduled,
         crh_count: crhCount,
@@ -441,6 +447,9 @@ export async function PUT(req: NextRequest) {
     }
 
     const newStatus = status || existing.status
+    if (status && !SSD_STATUS_OPTIONS.includes(status)) {
+      return NextResponse.json({ error: 'Valid status is required' }, { status: 400 })
+    }
     let newSignedAt = existing.signed_at
     if (signed_at !== undefined) {
       newSignedAt = signed_at ? signed_at.trim() : null

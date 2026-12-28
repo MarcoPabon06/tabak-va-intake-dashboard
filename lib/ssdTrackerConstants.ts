@@ -4,6 +4,7 @@ export const SSD_STATUS_OPTIONS = [
   'Sent E-Sign',
   'Paper Retainer Sent',
   'Signed E-Sign',
+  'Intake Complete - Pending Review',
   'Client Refused Help',
   'Case Rejected',
   'Sent RFC',
