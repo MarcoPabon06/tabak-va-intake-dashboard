@@ -34,13 +34,15 @@ export async function GET(req: Request) {
     const userPerms = (session.user as any)?.permissions
     const allowedLobs: string[] = userRole === 'admin'
       ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : ['VA', 'SSD'])
-      : ['VA', 'SSD', 'APPS']
+      : userRole === 'qa'
+        ? ['VA', 'SSD']
+        : ['VA', 'SSD', 'APPS']
 
     if (userRole === 'regular') {
       query += ' AND q.agent_name = ?'
       params.push(userName)
     } else {
-      if (userRole === 'admin' && !allowedLobs.includes('All')) {
+      if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
         const placeholders = allowedLobs.map(() => '?').join(',')
         query += ` AND a.lob IN (${placeholders})`
         params.push(...allowedLobs)
@@ -60,7 +62,7 @@ export async function GET(req: Request) {
 
     // Fail-safe filtering for allowed agents (must exist as regular/admin user in users table)
     let users = db.prepare("SELECT display_name, lob FROM users WHERE role IN ('regular', 'admin')").all() as { display_name: string; lob?: string }[]
-    if (userRole === 'admin' && !allowedLobs.includes('All')) {
+    if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
       users = users.filter(u => allowedLobs.includes(u.lob || 'VA'))
     }
     const allowedAgents = users.map(u => u.display_name).filter(Boolean)
@@ -78,6 +80,18 @@ export async function GET(req: Request) {
 // POST /api/qa — save a single evaluation
 export async function POST(req: Request) {
   try {
+    const session = await getServerSession(authOptions)
+    const role = (session?.user as any)?.role
+    const perms = (session?.user as any)?.permissions
+    const canPerform =
+      role === 'master' ||
+      role === 'superadmin' ||
+      role === 'qa' ||
+      (role === 'admin' && Boolean(perms?.canPerformQA))
+    if (!session || !canPerform) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+
     const body = await req.json()
     if (!body.agent_name) {
       return NextResponse.json({ error: 'Missing agent_name' }, { status: 400 })
@@ -336,13 +350,21 @@ export async function PATCH(req: Request) {
         WHERE id = ?
       `).run(dispute_reason, id)
 
-      // Notify all master administrators
-      const masters = db.prepare("SELECT username FROM users WHERE role = 'master' AND active = 1").all() as { username: string }[]
-      for (const master of masters) {
+      // Notify all master/superadmin/qa reviewers and admins with QA access
+      const reviewers = db
+        .prepare("SELECT username, role, permissions FROM users WHERE role IN ('master', 'superadmin', 'qa', 'admin') AND active = 1")
+        .all() as { username: string; role: string; permissions?: string | null }[]
+      for (const reviewer of reviewers) {
+        if (reviewer.role === 'admin') {
+          try {
+            const p = reviewer.permissions ? JSON.parse(reviewer.permissions) : {}
+            if (!p.canPerformQA && !p.canViewQA) continue
+          } catch {}
+        }
         sendNotification({
-          username: master.username,
+          username: reviewer.username,
           title: 'Disputed Evaluation ⚠️',
-          message: `${evaluation.agent_name} has disputed an evaluation.`,
+          message: `${evaluation.agent_name} has disputed a QA evaluation (${evaluation.eval_date}).`,
           link: '/qa'
         })
       }
@@ -447,6 +469,18 @@ export async function PATCH(req: Request) {
 // DELETE /api/qa?id=123
 export async function DELETE(req: Request) {
   try {
+    const session = await getServerSession(authOptions)
+    const role = (session?.user as any)?.role
+    const perms = (session?.user as any)?.permissions
+    const canDelete =
+      role === 'master' ||
+      role === 'superadmin' ||
+      role === 'qa' ||
+      (role === 'admin' && Boolean(perms?.canPerformQA))
+    if (!session || !canDelete) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+
     const { searchParams } = new URL(req.url)
     const id = searchParams.get('id')
     if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })

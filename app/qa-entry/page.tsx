@@ -2,13 +2,15 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { useSession } from 'next-auth/react'
 import Navigation from '@/components/Navigation'
 import { format } from 'date-fns'
 
 interface AgentOption {
-  id: number
+  id: number | string
   name: string
   active: number
+  lob?: string
 }
 
 const CATEGORIES = [
@@ -28,6 +30,7 @@ const ZERO_TOLERANCE = [
 
 export default function QAEntryPage() {
   const router = useRouter()
+  const { data: session } = useSession()
 
   // ── Upload state ──
   const [file, setFile] = useState<File | null>(null)
@@ -37,6 +40,7 @@ export default function QAEntryPage() {
 
   // ── Manual form state ──
   const [agents, setAgents] = useState<AgentOption[]>([])
+  const [lobFilter, setLobFilter] = useState<'ALL' | 'VA' | 'SSD'>('ALL')
   const [selectedAgent, setSelectedAgent] = useState('')
   const [callId, setCallId] = useState('')
   const [evalDate, setEvalDate] = useState(format(new Date(), 'yyyy-MM-dd'))
@@ -51,15 +55,29 @@ export default function QAEntryPage() {
   const [submitting, setSubmitting] = useState(false)
   const [formResult, setFormResult] = useState<{ success?: boolean; error?: string } | null>(null)
 
+  // Auto-fill evaluator name with logged-in user
+  useEffect(() => {
+    if (session?.user?.name && !evaluatorName) {
+      setEvaluatorName(session.user.name)
+    }
+  }, [session?.user?.name, evaluatorName])
+
   // Fetch agents
   useEffect(() => {
     fetch('/api/agents')
       .then((r) => r.json())
       .then((data: AgentOption[]) => {
-        setAgents(data.filter((a) => a.active === 1))
+        if (Array.isArray(data)) {
+          setAgents(data.filter((a) => a.active === 1))
+        }
       })
       .catch(() => {})
   }, [])
+
+  const filteredAgents = agents.filter((a) => {
+    if (lobFilter === 'ALL') return true
+    return (a.lob || 'VA') === lobFilter
+  })
 
   // ── Computed score ──
   const hasZeroTolerance = Object.values(zeroTolerance).some((v) => v)
@@ -273,7 +291,33 @@ export default function QAEntryPage() {
               </div>
             )}
 
-            {/* Agent + Call ID */}
+            {/* Team Filter + Agent + Call ID */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-secondary)' }}>Division Filter:</span>
+              {(['ALL', 'VA', 'SSD'] as const).map((div) => (
+                <button
+                  key={div}
+                  type="button"
+                  onClick={() => {
+                    setLobFilter(div)
+                    setSelectedAgent('')
+                  }}
+                  style={{
+                    padding: '4px 12px',
+                    borderRadius: 6,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: lobFilter === div ? '#b82105' : 'rgba(255,255,255,0.05)',
+                    color: lobFilter === div ? '#fff' : '#94a3b8',
+                    border: lobFilter === div ? '1px solid #b82105' : '1px solid rgba(255,255,255,0.1)',
+                  }}
+                >
+                  {div === 'ALL' ? 'All (VA & SSD)' : `${div} Team`}
+                </button>
+              ))}
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, marginBottom: 16 }}>
               <div>
                 <label className="field-label">Agent</label>
@@ -285,8 +329,10 @@ export default function QAEntryPage() {
                   style={{ cursor: 'pointer' }}
                 >
                   <option value="">Select agent…</option>
-                  {agents.map((a) => (
-                    <option key={a.id} value={a.name}>{a.name}</option>
+                  {filteredAgents.map((a) => (
+                    <option key={a.id} value={a.name}>
+                      {a.name}{a.lob ? ` (${a.lob})` : ''}
+                    </option>
                   ))}
                 </select>
               </div>

@@ -276,7 +276,7 @@ export default function DashboardPage() {
                 <span>📋</span> Copy EOD Report for Outlook
               </button>
             )}
-            {!isRegular && (
+            {(isSuper || isAdmin) && (
               <button
                 id="btn-doc-studio"
                 type="button"

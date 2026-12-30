@@ -69,6 +69,7 @@ export default function VaTrackerPage() {
   const userLob = user?.lob || 'VA'
   const isSuper = userRole === 'master' || userRole === 'superadmin'
   const isAdmin = userRole === 'admin'
+  const isQA = userRole === 'qa'
   const canManageTeam = isSuper || (isAdmin && (user?.permissions?.allowedLobs?.includes('VA') || user?.permissions?.allowedLobs?.includes('All') || userLob === 'VA'))
 
   const [repsList, setRepsList] = useState<{ rep_name: string; rep_username: string }[]>([])
@@ -339,6 +340,10 @@ export default function VaTrackerPage() {
                   <span style={{ fontSize: 11, fontWeight: 700, background: 'rgba(59,130,246,0.15)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.3)', padding: '3px 10px', borderRadius: 12 }}>
                     👤 Personal VA Workspace ({session?.user?.name})
                   </span>
+                ) : isQA ? (
+                  <span style={{ fontSize: 11, fontWeight: 700, background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.35)', padding: '3px 10px', borderRadius: 12 }}>
+                    🔍 QA Audit View (Read-Only)
+                  </span>
                 ) : (
                   <span style={{ fontSize: 11, fontWeight: 700, background: 'rgba(167,139,250,0.15)', color: '#c084fc', border: '1px solid rgba(167,139,250,0.3)', padding: '3px 10px', borderRadius: 12 }}>
                     👥 Team Management View
@@ -368,22 +373,26 @@ export default function VaTrackerPage() {
                   >
                     ⏪ History & Rollback
                   </button>
-                  <button
-                    onClick={handleExportExcel}
-                    className="btn-secondary"
-                    style={{ fontSize: 12, fontWeight: 700 }}
-                  >
-                    📤 Export XLSX
-                  </button>
                 </>
               )}
-              <button
-                onClick={() => setShowLogModal(true)}
-                className="btn-primary"
-                style={{ fontSize: 12, fontWeight: 700 }}
-              >
-                + Log New Lead
-              </button>
+              {(canManageTeam || isQA) && (
+                <button
+                  onClick={handleExportExcel}
+                  className="btn-secondary"
+                  style={{ fontSize: 12, fontWeight: 700 }}
+                >
+                  📤 Export XLSX
+                </button>
+              )}
+              {!isQA && (
+                <button
+                  onClick={() => setShowLogModal(true)}
+                  className="btn-primary"
+                  style={{ fontSize: 12, fontWeight: 700 }}
+                >
+                  + Log New Lead
+                </button>
+              )}
             </div>
           </div>
 
@@ -791,7 +800,7 @@ export default function VaTrackerPage() {
                       <th style={{ padding: '12px 16px' }}>Status</th>
                       <th style={{ padding: '12px 16px' }}>Aging / Follow-Up</th>
                       <th style={{ padding: '12px 16px' }}>Outcome Reason & Notes</th>
-                      <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>
+                      {!isQA && <th style={{ padding: '12px 16px', textAlign: 'right' }}>Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -852,6 +861,7 @@ export default function VaTrackerPage() {
                               </div>
                             )}
                           </td>
+                          {!isQA && (
                           <td style={{ padding: '12px 16px', textAlign: 'right' }}>
                             <div style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
                               {(e.status === 'Sent E-Sign' || e.status === 'Sign Follow Up') && (
@@ -903,6 +913,7 @@ export default function VaTrackerPage() {
                               )}
                             </div>
                           </td>
+                          )}
                         </tr>
                       )
                     })}

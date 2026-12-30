@@ -47,9 +47,9 @@ interface HardResetTarget {
 }
 
 const DEFAULT_QA_PERMISSIONS: UserPermissions = {
-  allowedLobs: ['VA', 'SSD', 'APPS'],
+  allowedLobs: ['VA', 'SSD'],
   canManageDailyEntry: false,
-  canCopyEOD: true,
+  canCopyEOD: false,
   canViewQA: true,
   canPerformQA: true,
   canManageCoaching: true,
@@ -904,13 +904,14 @@ export default function UsersPage() {
                   {users.map((user) => {
                     const isSuper = user.role === 'master' || user.role === 'superadmin'
                     const isAdmin = user.role === 'admin'
+                    const isQA = user.role === 'qa'
                     const parsed = parsePerms(user.permissions, user.role)
 
                     return (
                       <tr key={user.id}>
                         <td>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <div style={{ width: 32, height: 32, borderRadius: '50%', background: isSuper ? 'linear-gradient(135deg, #b82105, #e11d48)' : isAdmin ? 'linear-gradient(135deg, #7c3aed, #2563eb)' : 'linear-gradient(135deg, #475569, #64748b)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, flexShrink: 0, color: '#fff' }}>
+                            <div style={{ width: 32, height: 32, borderRadius: '50%', background: isSuper ? 'linear-gradient(135deg, #b82105, #e11d48)' : isAdmin ? 'linear-gradient(135deg, #7c3aed, #2563eb)' : isQA ? 'linear-gradient(135deg, #0891b2, #0d9488)' : 'linear-gradient(135deg, #475569, #64748b)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 700, flexShrink: 0, color: '#fff' }}>
                               {(user.display_name || user.username).charAt(0).toUpperCase()}
                             </div>
                             <div>
@@ -918,6 +919,11 @@ export default function UsersPage() {
                               {isAdmin && (
                                 <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                                   LOBs: {parsed.allowedLobs.join(', ')}
+                                </div>
+                              )}
+                              {isQA && (
+                                <div style={{ fontSize: 11, color: '#22d3ee' }}>
+                                  QA Scope: VA & SSD
                                 </div>
                               )}
                             </div>

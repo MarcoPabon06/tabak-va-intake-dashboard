@@ -15,12 +15,14 @@ export async function GET(req: NextRequest) {
   const userPerms = (session.user as any)?.permissions
   const allowedLobs: string[] = userRole === 'admin'
     ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : [userLob])
-    : ['VA', 'SSD', 'APPS']
+    : userRole === 'qa'
+      ? ['VA', 'SSD']
+      : ['VA', 'SSD', 'APPS']
 
   // Dynamically query active regular specialists from live users and agents tables
   let activeUsers = db.prepare("SELECT username, display_name, lob FROM users WHERE role = 'regular' AND active = 1").all() as { username: string; display_name: string | null; lob?: string }[]
   
-  if (userRole === 'admin' && !allowedLobs.includes('All')) {
+  if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
     activeUsers = activeUsers.filter(u => allowedLobs.includes(u.lob || 'VA'))
   } else if (userRole === 'regular') {
     activeUsers = activeUsers.filter(u => (u.lob || 'VA') === userLob)
@@ -34,7 +36,7 @@ export async function GET(req: NextRequest) {
   )
 
   let rawAgents = db.prepare('SELECT * FROM agents WHERE active = 1').all() as any[]
-  if (userRole === 'admin' && !allowedLobs.includes('All')) {
+  if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
     rawAgents = rawAgents.filter(a => allowedLobs.includes(a.lob || 'VA'))
   } else if (userRole === 'regular') {
     rawAgents = rawAgents.filter(a => (a.lob || 'VA') === userLob)

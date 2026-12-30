@@ -943,9 +943,6 @@ function initSchema(db: Database.Database) {
     // Set Samantha Benavides and Estefani Cubides LOB to APPS in users and agents tables
     db.prepare("UPDATE users SET lob = 'APPS' WHERE LOWER(display_name) LIKE '%samantha%' OR LOWER(display_name) LIKE '%estefani%' OR LOWER(username) LIKE '%samantha%' OR LOWER(username) LIKE '%estefani%' OR LOWER(username) LIKE '%sbenavides%' OR LOWER(username) LIKE '%ecubides%'").run()
     db.prepare("UPDATE agents SET lob = 'APPS' WHERE LOWER(name) LIKE '%samantha%' OR LOWER(name) LIKE '%estefani%'").run()
-
-    // Update Brayan role to Quality Analyst ('qa')
-    db.prepare("UPDATE users SET role = 'qa' WHERE LOWER(display_name) LIKE '%brayan%' OR LOWER(username) LIKE '%brayan%'").run()
   } catch {}
 
   // Clean up any QA evaluations, coaching sessions, PIP plans, and agents not in the registered regular user list
@@ -1043,9 +1040,9 @@ export const DEFAULT_MASTER_PERMISSIONS: UserPermissions = {
 }
 
 export const DEFAULT_QA_PERMISSIONS: UserPermissions = {
-  allowedLobs: ['VA', 'SSD', 'APPS'],
+  allowedLobs: ['VA', 'SSD'],
   canManageDailyEntry: false,
-  canCopyEOD: true,
+  canCopyEOD: false,
   canViewQA: true,
   canPerformQA: true,
   canManageCoaching: true,

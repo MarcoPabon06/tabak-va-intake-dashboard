@@ -255,6 +255,9 @@ export async function POST(req: NextRequest) {
     if (!isAuthorizedForVaTracker(session)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
+    if ((session.user as any)?.role === 'qa') {
+      return NextResponse.json({ error: 'Forbidden: Quality Analysts have read-only audit access to VA leads' }, { status: 403 })
+    }
 
     const body = await req.json()
     const {
@@ -336,6 +339,9 @@ export async function PUT(req: NextRequest) {
     }
     if (!isAuthorizedForVaTracker(session)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if ((session.user as any)?.role === 'qa') {
+      return NextResponse.json({ error: 'Forbidden: Quality Analysts have read-only audit access to VA leads' }, { status: 403 })
     }
 
     const body = await req.json()
@@ -438,6 +444,9 @@ export async function DELETE(req: NextRequest) {
     }
     if (!isAuthorizedForVaTracker(session)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+    if ((session.user as any)?.role === 'qa') {
+      return NextResponse.json({ error: 'Forbidden: Quality Analysts have read-only audit access to VA leads' }, { status: 403 })
     }
 
     const { searchParams } = new URL(req.url)

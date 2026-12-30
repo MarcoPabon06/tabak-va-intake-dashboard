@@ -136,7 +136,11 @@ export default function CoachingPage() {
 
   const userRole = (session?.user as any)?.role || 'regular'
   const userPerms = (session?.user as any)?.permissions
-  const isMaster = userRole === 'master' || userRole === 'superadmin' || (userRole === 'admin' && Boolean(userPerms?.canManageCoaching))
+  const isMaster =
+    userRole === 'master' ||
+    userRole === 'superadmin' ||
+    userRole === 'qa' ||
+    (userRole === 'admin' && Boolean(userPerms?.canManageCoaching))
   const userName = session?.user?.name || ''
 
   const fetchSessions = () => {

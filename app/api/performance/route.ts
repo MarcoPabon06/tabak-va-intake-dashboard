@@ -33,11 +33,18 @@ export async function GET(req: NextRequest) {
     params.push(agent, agent, agent)
   }
 
-  // Enforce LOB filter: regular users are locked to their own LOB.
+  // Enforce LOB filter: regular users are locked to their own LOB; QA oversees VA & SSD only.
   // Master admins can request a specific LOB or get all if they request 'All' or no lob parameter.
   if (userRole === 'regular') {
     query += ` AND u.lob = ?`
     params.push(userLob)
+  } else if (userRole === 'qa') {
+    if (lob === 'VA' || lob === 'SSD') {
+      query += ` AND u.lob = ?`
+      params.push(lob)
+    } else {
+      query += ` AND u.lob IN ('VA', 'SSD')`
+    }
   } else if (lob && lob !== 'All') {
     query += ` AND u.lob = ?`
     params.push(lob)

@@ -38,8 +38,8 @@ export function getAdminNotificationEmails(lob: string, capability: string): str
       .forEach(e => recipients.add(e))
   }
 
-  // 2. Query users table for active superadmins and admins
-  const users = db.prepare("SELECT username, email, role, permissions FROM users WHERE active = 1 AND role IN ('master', 'superadmin', 'admin')").all() as { username: string; email?: string | null; role: string; permissions?: string | null }[]
+  // 2. Query users table for active superadmins, admins, and QA analysts
+  const users = db.prepare("SELECT username, email, role, permissions FROM users WHERE active = 1 AND role IN ('master', 'superadmin', 'admin', 'qa')").all() as { username: string; email?: string | null; role: string; permissions?: string | null }[]
 
   for (const u of users) {
     const userEmail = (u.email && u.email.trim().includes('@')) ? u.email.trim() : (u.username.includes('@') ? u.username.trim() : null)
@@ -47,6 +47,13 @@ export function getAdminNotificationEmails(lob: string, capability: string): str
 
     if (u.role === 'master' || u.role === 'superadmin') {
       recipients.add(userEmail)
+    } else if (u.role === 'qa') {
+      // QAs receive VA & SSD quality/coaching notifications only (never time-off approval emails)
+      const isQaLob = lob === 'VA' || lob === 'SSD' || lob === 'All'
+      const isQaCapability = ['canManageCoaching', 'canViewQA', 'canPerformQA'].includes(capability)
+      if (isQaLob && isQaCapability) {
+        recipients.add(userEmail)
+      }
     } else if (u.role === 'admin' && u.permissions) {
       try {
         const perms = JSON.parse(u.permissions)

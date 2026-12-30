@@ -23,8 +23,8 @@ export async function GET(req: NextRequest) {
   // Resolve NextAuth username
   const sessionUsername = session.user?.email || ''
 
-  if (userRole === 'regular') {
-    // Regular users can only see their own requests
+  if (userRole === 'regular' || userRole === 'qa') {
+    // Regular specialists and QAs only see their own personal request history on /api/time-off
     const rows = db
       .prepare('SELECT * FROM time_off_requests WHERE username = ? ORDER BY start_date DESC')
       .all(sessionUsername)
@@ -128,8 +128,8 @@ export async function POST(req: NextRequest) {
     `)
     const result = stmt.run(sessionUsername, agentName, lob, start_date, end_date, reason || '')
 
-    // SSE notification: notify all managers
-    const managers = db.prepare("SELECT username FROM users WHERE role = 'master'").all() as { username: string }[]
+    // SSE notification: notify all active managers
+    const managers = db.prepare("SELECT username FROM users WHERE role IN ('master', 'superadmin') AND active = 1").all() as { username: string }[]
     for (const mgr of managers) {
       sendNotification({
         username: mgr.username,
@@ -190,12 +190,14 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: 'Time off request not found.' }, { status: 404 })
     }
 
-    if (userRole === 'regular' && requestRecord.username !== sessionUsername) {
+    const isSelfServiceRole = userRole === 'regular' || userRole === 'qa'
+
+    if (isSelfServiceRole && requestRecord.username !== sessionUsername) {
       return NextResponse.json({ error: 'Forbidden. You can only modify your own requests.' }, { status: 403 })
     }
 
     const todayStr = new Date().toISOString().slice(0, 10)
-    if (userRole === 'regular' && requestRecord.end_date < todayStr) {
+    if (isSelfServiceRole && requestRecord.end_date < todayStr) {
       return NextResponse.json({ error: 'Cannot modify past time off requests that have already passed.' }, { status: 400 })
     }
 
@@ -239,9 +241,9 @@ export async function PUT(req: NextRequest) {
       WHERE id = ?
     `).run(start_date, end_date, reason || '', newStatus, id)
 
-    // Send notifications to managers if modified by regular user
-    if (userRole === 'regular') {
-      const managers = db.prepare("SELECT username FROM users WHERE role = 'master'").all() as { username: string }[]
+    // Send notifications to managers if modified by regular user or QA
+    if (isSelfServiceRole) {
+      const managers = db.prepare("SELECT username FROM users WHERE role IN ('master', 'superadmin') AND active = 1").all() as { username: string }[]
       for (const mgr of managers) {
         sendNotification({
           username: mgr.username,
@@ -346,22 +348,24 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: 'Time off request not found.' }, { status: 404 })
     }
 
-    // Regular users can cancel their own requests (Pending, Approved, or Rejected) if not in the past
-    if (userRole === 'regular' && request.username !== sessionUsername) {
+    const isSelfServiceRole = userRole === 'regular' || userRole === 'qa'
+
+    // Regular users and QAs can only cancel their own requests (Pending, Approved, or Rejected) if not in the past
+    if (isSelfServiceRole && request.username !== sessionUsername) {
       return NextResponse.json({ error: 'Forbidden. You can only cancel your own requests.' }, { status: 403 })
     }
 
     const todayStr = new Date().toISOString().slice(0, 10)
-    if (userRole === 'regular' && request.end_date < todayStr) {
+    if (isSelfServiceRole && request.end_date < todayStr) {
       return NextResponse.json({ error: 'Cannot cancel past time off requests that have already passed.' }, { status: 400 })
     }
 
     // Update status to Cancelled so it remains in history log
     db.prepare("UPDATE time_off_requests SET status = 'Cancelled' WHERE id = ?").run(id)
 
-    // If cancelled by regular user, notify managers
-    if (userRole === 'regular') {
-      const managers = db.prepare("SELECT username FROM users WHERE role = 'master'").all() as { username: string }[]
+    // If cancelled by regular user or QA, notify managers
+    if (isSelfServiceRole) {
+      const managers = db.prepare("SELECT username FROM users WHERE role IN ('master', 'superadmin') AND active = 1").all() as { username: string }[]
       for (const mgr of managers) {
         sendNotification({
           username: mgr.username,

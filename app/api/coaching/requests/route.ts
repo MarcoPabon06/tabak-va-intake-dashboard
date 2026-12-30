@@ -14,8 +14,19 @@ export async function GET(req: NextRequest) {
     }
 
     const db = getDb()
-    const isMaster = (session.user as any)?.role === 'master'
+    const userRole = (session.user as any)?.role || 'regular'
+    const userPerms = (session.user as any)?.permissions
+    const isCoach =
+      userRole === 'master' ||
+      userRole === 'superadmin' ||
+      userRole === 'qa' ||
+      (userRole === 'admin' && Boolean(userPerms?.canManageCoaching || userPerms?.canViewQA || userPerms?.canPerformQA))
     const userName = session.user?.name || ''
+    const allowedLobs: string[] = userRole === 'admin'
+      ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : ['VA', 'SSD'])
+      : userRole === 'qa'
+        ? ['VA', 'SSD']
+        : ['VA', 'SSD', 'APPS']
 
     let query = `
       SELECT r.*, q.eval_date as linked_eval_date, q.overall_score as linked_eval_score, q.call_id as linked_eval_call_id
@@ -26,9 +37,13 @@ export async function GET(req: NextRequest) {
     `
     const params: any[] = []
 
-    if (!isMaster) {
+    if (!isCoach) {
       query += ' AND r.agent_name = ?'
       params.push(userName)
+    } else if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
+      const placeholders = allowedLobs.map(() => '?').join(',')
+      query += ` AND a.lob IN (${placeholders})`
+      params.push(...allowedLobs)
     }
 
     query += ' ORDER BY r.requested_at DESC'
@@ -87,11 +102,19 @@ export async function POST(req: NextRequest) {
       agent_notes.trim()
     )
 
-    // Notify all Master coaches in real-time via SSE
-    const masters = db.prepare("SELECT username FROM users WHERE role = 'master' AND active = 1").all() as { username: string }[]
-    for (const master of masters) {
+    // Notify all Master, Superadmin, QA, and Coaching-authorized Admins in real-time via SSE
+    const coaches = db
+      .prepare("SELECT username, role, permissions FROM users WHERE role IN ('master', 'superadmin', 'qa', 'admin') AND active = 1")
+      .all() as { username: string; role: string; permissions?: string | null }[]
+    for (const coach of coaches) {
+      if (coach.role === 'admin') {
+        try {
+          const p = coach.permissions ? JSON.parse(coach.permissions) : {}
+          if (!p.canManageCoaching && !p.canPerformQA && !p.canViewQA) continue
+        } catch {}
+      }
       sendNotification({
-        username: master.username,
+        username: coach.username,
         title: '🎯 Feedback Request Submitted',
         message: `${agentName} has requested a Coaching Feedback Session.${preferred_date ? ' Preferred: ' + preferred_date : ''}`,
         link: '/coaching'
@@ -131,7 +154,13 @@ export async function PATCH(req: NextRequest) {
     }
 
     const db = getDb()
-    const isMaster = (session.user as any)?.role === 'master'
+    const userRole = (session.user as any)?.role || 'regular'
+    const userPerms = (session.user as any)?.permissions
+    const isCoach =
+      userRole === 'master' ||
+      userRole === 'superadmin' ||
+      userRole === 'qa' ||
+      (userRole === 'admin' && Boolean(userPerms?.canManageCoaching))
 
     // Fetch the request
     const request = db.prepare('SELECT agent_name FROM coaching_requests WHERE id = ?').get(id) as { agent_name: string } | undefined
@@ -139,8 +168,8 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Request not found' }, { status: 404 })
     }
 
-    // Only master admins can update request statuses
-    if (!isMaster) {
+    // Only authorized coaches (Master, Superadmin, QA, or Admin with canManageCoaching) can update request statuses
+    if (!isCoach) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 

@@ -27,6 +27,19 @@ export default withAuth(
       }
     }
 
+    // QA Entry route (Superadmins, QAs, and Admins with canPerformQA only)
+    if (pathname.startsWith('/qa-entry')) {
+      const canPerformQA = role === 'qa' || (role === 'admin' && (perms?.canPerformQA ?? true))
+      if (!canPerformQA) {
+        return NextResponse.redirect(new URL('/dashboard', req.url))
+      }
+    }
+
+    // Apps Team route is outside QA scope (VA & SSD only)
+    if (pathname.startsWith('/apps-team') && role === 'qa') {
+      return NextResponse.redirect(new URL('/dashboard', req.url))
+    }
+
     // User Management route
     if (pathname.startsWith('/users')) {
       if (!perms?.canManageUsers) {

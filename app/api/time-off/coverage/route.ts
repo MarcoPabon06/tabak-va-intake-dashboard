@@ -29,9 +29,14 @@ export async function GET(req: NextRequest) {
     const userRole = (session.user as any)?.role || 'regular'
     const userPerms = (session.user as any)?.permissions
     const userLob = (session.user as any)?.lob || 'VA'
+    const isManager = userRole === 'master' || userRole === 'superadmin' || userRole === 'admin'
     const allowedLobs: string[] = userRole === 'admin'
       ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : [userLob])
-      : ['VA', 'SSD', 'APPS']
+      : userRole === 'qa'
+        ? ['VA', 'SSD']
+        : userRole === 'regular'
+          ? [userLob]
+          : ['VA', 'SSD', 'APPS']
 
     // Query 1: Fetch active regular users (specialists)
     let activeSpecialists = db
@@ -50,9 +55,18 @@ export async function GET(req: NextRequest) {
       `)
       .all(endDate, startDate) as any[]
 
-    if (userRole === 'admin' && !allowedLobs.includes('All')) {
+    if (!allowedLobs.includes('All') && userRole !== 'master' && userRole !== 'superadmin') {
       activeSpecialists = activeSpecialists.filter(s => allowedLobs.includes(s.lob || 'VA'))
       overlappingRequests = overlappingRequests.filter(r => allowedLobs.includes(r.lob || 'VA'))
+    }
+
+    // For non-managers (QAs & Regular Specialists), redact private leave reasons & manager notes on the read-only team calendar
+    if (!isManager) {
+      overlappingRequests = overlappingRequests.map(r => ({
+        ...r,
+        reason: '',
+        manager_notes: '',
+      }))
     }
 
     return NextResponse.json({

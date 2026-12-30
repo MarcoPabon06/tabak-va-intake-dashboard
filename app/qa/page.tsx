@@ -883,12 +883,18 @@ export default function QAPage() {
   const userRole = (session?.user as any)?.role || 'regular'
   const userPerms = (session?.user as any)?.permissions
   const userName = session?.user?.name || ''
-  const isMaster = userRole === 'master' || userRole === 'superadmin' || (userRole === 'admin' && Boolean(userPerms?.canViewQA || userPerms?.canPerformQA))
+  const isMaster =
+    userRole === 'master' ||
+    userRole === 'superadmin' ||
+    userRole === 'qa' ||
+    (userRole === 'admin' && Boolean(userPerms?.canViewQA || userPerms?.canPerformQA))
 
   useEffect(() => {
     if (session?.user) {
       const u = session.user as any
-      if (userRole === 'admin') {
+      if (userRole === 'qa') {
+        setSelectedLob(u.lob === 'SSD' ? 'SSD' : 'VA')
+      } else if (userRole === 'admin') {
         const allowed = Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : [u.lob || 'VA']
         setSelectedLob(allowed.includes('All') ? 'VA' : allowed[0])
       } else {
@@ -1048,9 +1054,18 @@ export default function QAPage() {
                 {(() => {
                   const allowed = userRole === 'admin'
                     ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : ['VA', 'SSD'])
-                    : ['VA', 'SSD', 'APPS']
+                    : userRole === 'qa'
+                      ? ['VA', 'SSD']
+                      : ['VA', 'SSD', 'APPS']
+                  const canSeeBoth =
+                    userRole === 'master' ||
+                    userRole === 'superadmin' ||
+                    userRole === 'qa' ||
+                    allowed.includes('All') ||
+                    (allowed.includes('VA') && allowed.includes('SSD'))
                   return (
                     <>
+                      {canSeeBoth && <option value="All" style={{ background: '#1e1b4b', color: '#fff' }}>All Teams (VA & SSD)</option>}
                       {(allowed.includes('VA') || allowed.includes('All') || userRole === 'master' || userRole === 'superadmin') && <option value="VA" style={{ background: '#1e1b4b', color: '#fff' }}>VA Team</option>}
                       {(allowed.includes('SSD') || allowed.includes('All') || userRole === 'master' || userRole === 'superadmin') && <option value="SSD" style={{ background: '#1e1b4b', color: '#fff' }}>SSD Team</option>}
                     </>

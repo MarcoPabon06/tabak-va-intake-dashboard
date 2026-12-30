@@ -19,7 +19,11 @@ export async function GET(req: NextRequest) {
     const db = getDb()
     const userRole = (session.user as any)?.role || 'regular'
     const userPerms = (session.user as any)?.permissions
-    const isMaster = userRole === 'master' || userRole === 'superadmin' || (userRole === 'admin' && Boolean(userPerms?.canManageCoaching || userPerms?.canViewQA || userPerms?.canPerformQA))
+    const isMaster =
+      userRole === 'master' ||
+      userRole === 'superadmin' ||
+      userRole === 'qa' ||
+      (userRole === 'admin' && Boolean(userPerms?.canManageCoaching || userPerms?.canViewQA || userPerms?.canPerformQA))
     const userName = session.user?.name || ''
 
     let query = `
@@ -33,20 +37,22 @@ export async function GET(req: NextRequest) {
 
     const allowedLobs: string[] = userRole === 'admin'
       ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : ['VA', 'SSD'])
-      : ['VA', 'SSD', 'APPS']
+      : userRole === 'qa'
+        ? ['VA', 'SSD']
+        : ['VA', 'SSD', 'APPS']
 
     if (!isMaster) {
       // Regular user can only view their own coaching sessions
       query += ' AND c.agent_name = ?'
       params.push(userName)
     } else {
-      if (userRole === 'admin' && !allowedLobs.includes('All')) {
+      if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
         const placeholders = allowedLobs.map(() => '?').join(',')
         query += ` AND a.lob IN (${placeholders})`
         params.push(...allowedLobs)
       }
       if (agent) {
-        // Admin can filter by agent
+        // Admin / QA can filter by agent
         query += ' AND c.agent_name = ?'
         params.push(agent)
       }
@@ -57,7 +63,7 @@ export async function GET(req: NextRequest) {
 
     // Fail-safe filtering for allowed agents (must exist as regular user in users table)
     let users = db.prepare("SELECT display_name, lob FROM users WHERE role IN ('regular', 'admin')").all() as { display_name: string; lob?: string }[]
-    if (userRole === 'admin' && !allowedLobs.includes('All')) {
+    if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
       users = users.filter(u => allowedLobs.includes(u.lob || 'VA'))
     }
     const allowedAgents = users.map(u => u.display_name).filter(Boolean)
@@ -78,7 +84,7 @@ export async function POST(req: NextRequest) {
     const session = await getServerSession(authOptions)
     const role = (session?.user as any)?.role
     const perms = (session?.user as any)?.permissions
-    if (!session || (role !== 'master' && role !== 'superadmin' && !perms?.canManageCoaching)) {
+    if (!session || (role !== 'master' && role !== 'superadmin' && role !== 'qa' && !perms?.canManageCoaching)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 

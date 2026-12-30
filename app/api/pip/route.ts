@@ -16,8 +16,19 @@ export async function GET(req: NextRequest) {
     const agent = searchParams.get('agent')
 
     const db = getDb()
-    const isMaster = (session.user as any)?.role === 'master'
+    const userRole = (session.user as any)?.role || 'regular'
+    const userPerms = (session.user as any)?.permissions
+    const isManager =
+      userRole === 'master' ||
+      userRole === 'superadmin' ||
+      userRole === 'qa' ||
+      (userRole === 'admin' && Boolean(userPerms?.canManageCoaching || userPerms?.canViewQA))
     const userName = session.user?.name || ''
+    const allowedLobs: string[] = userRole === 'admin'
+      ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : ['VA', 'SSD'])
+      : userRole === 'qa'
+        ? ['VA', 'SSD']
+        : ['VA', 'SSD', 'APPS']
 
     let query = `
       SELECT p.*
@@ -27,14 +38,21 @@ export async function GET(req: NextRequest) {
     `
     const params: any[] = []
 
-    if (!isMaster) {
+    if (!isManager) {
       // Regular users can only see their own PIP plans
       query += ' AND p.agent_name = ?'
       params.push(userName)
-    } else if (agent) {
-      // Admins can filter by agent
-      query += ' AND p.agent_name = ?'
-      params.push(agent)
+    } else {
+      if ((userRole === 'admin' || userRole === 'qa') && !allowedLobs.includes('All')) {
+        const placeholders = allowedLobs.map(() => '?').join(',')
+        query += ` AND a.lob IN (${placeholders})`
+        params.push(...allowedLobs)
+      }
+      if (agent) {
+        // Managers / QAs can filter by agent
+        query += ' AND p.agent_name = ?'
+        params.push(agent)
+      }
     }
 
     query += ' ORDER BY p.start_date DESC'
@@ -86,7 +104,14 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
-    if (!session || (session.user as any)?.role !== 'master') {
+    const role = (session?.user as any)?.role
+    const perms = (session?.user as any)?.permissions
+    const canManagePip =
+      role === 'master' ||
+      role === 'superadmin' ||
+      role === 'qa' ||
+      (role === 'admin' && Boolean(perms?.canManageCoaching))
+    if (!session || !canManagePip) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
@@ -157,7 +182,14 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
-    if (!session || (session.user as any)?.role !== 'master') {
+    const role = (session?.user as any)?.role
+    const perms = (session?.user as any)?.permissions
+    const canManagePip =
+      role === 'master' ||
+      role === 'superadmin' ||
+      role === 'qa' ||
+      (role === 'admin' && Boolean(perms?.canManageCoaching))
+    if (!session || !canManagePip) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
@@ -201,7 +233,14 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
-    if (!session || (session.user as any)?.role !== 'master') {
+    const role = (session?.user as any)?.role
+    const perms = (session?.user as any)?.permissions
+    const canManagePip =
+      role === 'master' ||
+      role === 'superadmin' ||
+      role === 'qa' ||
+      (role === 'admin' && Boolean(perms?.canManageCoaching))
+    if (!session || !canManagePip) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 

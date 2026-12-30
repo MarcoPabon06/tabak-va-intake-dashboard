@@ -35,12 +35,15 @@ export default function TimeOffPage() {
   const userLob = (session?.user as any)?.lob || 'VA'
   const username = session?.user?.name || ''
 
+  const isQA = userRole === 'qa'
+  const isSelfService = userRole === 'regular' || isQA
   const isManager = userRole === 'master' || userRole === 'superadmin' || (userRole === 'admin' && Boolean(userPerms?.canViewTimeOff || userPerms?.canApproveTimeOff))
   const canApprove = userRole === 'master' || userRole === 'superadmin' || (userRole === 'admin' && Boolean(userPerms?.canApproveTimeOff))
 
   // Common State
   const [activeTab, setActiveTab] = useState<'calendar' | 'pending' | 'history' | 'request'>('request')
   const [requests, setRequests] = useState<TimeOffRequest[]>([])
+  const [coverageRequests, setCoverageRequests] = useState<TimeOffRequest[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
@@ -79,11 +82,14 @@ export default function TimeOffPage() {
         setSelectedLobFilter('All')
       }
       setActiveTab('calendar')
+    } else if (session?.user && isQA) {
+      setSelectedLobFilter('All')
+      setActiveTab('calendar')
     } else if (session?.user) {
       setSelectedLobFilter(userLob as any)
       setActiveTab('request')
     }
-  }, [session, isManager, userRole, userPerms, userLob])
+  }, [session, isManager, isQA, userRole, userPerms, userLob])
 
   // Fetch requests and coverage metadata for calendar
   useEffect(() => {
@@ -103,6 +109,7 @@ export default function TimeOffPage() {
         if (!resCoverage.ok) throw new Error('Failed to fetch coverage info')
         const dataCoverage = await resCoverage.json()
         setActiveSpecialists(dataCoverage.activeSpecialists || [])
+        setCoverageRequests(Array.isArray(dataCoverage.requests) ? dataCoverage.requests : [])
       } catch (err: any) {
         setError(err.message || 'An error occurred while loading data.')
       } finally {
@@ -269,8 +276,9 @@ export default function TimeOffPage() {
 
     if (totalCount === 0) return { total: 0, off: 0, pending: 0, working: 0, pct: 100, status: 'green' }
 
-    // Count approved off for this date
-    const approvedOff = requests.filter(r => 
+    // Count approved off for this date using team coverage feed
+    const calendarSource = isManager ? requests : coverageRequests
+    const approvedOff = calendarSource.filter(r => 
       r.lob === lob && 
       r.status === 'Approved' && 
       r.start_date <= dateStr && 
@@ -279,7 +287,7 @@ export default function TimeOffPage() {
     const offCount = approvedOff.length
 
     // Count pending off for this date
-    const pendingOff = requests.filter(r => 
+    const pendingOff = calendarSource.filter(r => 
       r.lob === lob && 
       r.status === 'Pending' && 
       r.start_date <= dateStr && 
@@ -442,9 +450,11 @@ export default function TimeOffPage() {
                 Time Off & Coverage Planner
               </h1>
               <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-                {isManager 
-                  ? 'Approve leaves, manage requests, and track daily team coverage ratios.' 
-                  : `Request time off, manage your leaves, and check team coverage (${userLob} Intake Division).`}
+                {isManager
+                  ? 'Approve leaves, manage requests, and track daily team coverage ratios.'
+                  : isQA
+                    ? 'View read-only VA & SSD team PTO coverage for coaching scheduling, and submit or manage your own time-off requests.'
+                    : `Request time off, manage your leaves, and check team coverage (${userLob} Intake Division).`}
               </p>
             </div>
           </div>
@@ -461,24 +471,9 @@ export default function TimeOffPage() {
             </div>
           )}
 
-          {/* Regular User Tab Switcher */}
-          {userRole === 'regular' && (
-            <div className="glass-card" style={{ padding: '8px 12px', display: 'flex', gap: 8, marginBottom: 20, width: 'fit-content' }}>
-              <button
-                className={`btn-secondary ${activeTab === 'request' ? 'btn-primary' : ''}`}
-                style={{ 
-                  background: activeTab === 'request' ? 'var(--accent-primary)' : 'transparent',
-                  border: 'none',
-                  padding: '8px 16px',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  boxShadow: activeTab === 'request' ? '0 4px 12px rgba(184, 33, 5, 0.2)' : 'none'
-                }}
-                onClick={() => setActiveTab('request')}
-              >
-                <span style={{ marginRight: 6 }}>✍️</span>
-                Request & History
-              </button>
+          {/* Self-Service User Tab Switcher (Regular Specialist & Quality Analyst) */}
+          {isSelfService && (
+            <div className="glass-card" style={{ padding: '8px 12px', display: 'flex', gap: 8, marginBottom: 20, width: 'fit-content', flexWrap: 'wrap' }}>
               <button
                 className={`btn-secondary ${activeTab === 'calendar' ? 'btn-primary' : ''}`}
                 style={{ 
@@ -492,13 +487,28 @@ export default function TimeOffPage() {
                 onClick={() => setActiveTab('calendar')}
               >
                 <span style={{ marginRight: 6 }}>📅</span>
-                Coverage Calendar ({userLob})
+                {isQA ? 'VA & SSD Coverage Calendar (Read-Only)' : `Coverage Calendar (${userLob})`}
+              </button>
+              <button
+                className={`btn-secondary ${activeTab === 'request' ? 'btn-primary' : ''}`}
+                style={{ 
+                  background: activeTab === 'request' ? 'var(--accent-primary)' : 'transparent',
+                  border: 'none',
+                  padding: '8px 16px',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  boxShadow: activeTab === 'request' ? '0 4px 12px rgba(184, 33, 5, 0.2)' : 'none'
+                }}
+                onClick={() => setActiveTab('request')}
+              >
+                <span style={{ marginRight: 6 }}>✍️</span>
+                {isQA ? 'My Time-Off Requests' : 'Request & History'}
               </button>
             </div>
           )}
 
-          {/* Specialist View: Tab 1 (Form & History) */}
-          {userRole === 'regular' && activeTab === 'request' && (
+          {/* Self-Service View: Tab 1 (Own Request Form & History) */}
+          {isSelfService && activeTab === 'request' && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.8fr', gap: 24, alignItems: 'start' }}>
               
               {/* Form Card */}
@@ -666,23 +676,25 @@ export default function TimeOffPage() {
                   </div>
 
                   {/* LOB Filters */}
-                  {isManager ? (
+                  {isManager || isQA ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <span style={{ fontSize: 13, color: 'var(--text-secondary)', fontWeight: 600 }}>Coverage LOB:</span>
                       <select
                         className="input-field"
-                        style={{ width: 140, margin: 0, padding: '6px 10px', borderRadius: 8, fontSize: 13, background: 'rgba(255,255,255,0.05)', color: '#fff' }}
+                        style={{ width: 155, margin: 0, padding: '6px 10px', borderRadius: 8, fontSize: 13, background: 'rgba(255,255,255,0.05)', color: '#fff' }}
                         value={selectedLobFilter}
                         onChange={(e) => setSelectedLobFilter(e.target.value as any)}
                       >
                         {(() => {
                           const allowed = userRole === 'admin'
                             ? (Array.isArray(userPerms?.allowedLobs) ? userPerms.allowedLobs : [userLob])
-                            : ['VA', 'SSD', 'APPS']
-                          const showAll = isManager && (allowed.includes('All') || allowed.length > 1)
+                            : isQA
+                              ? ['VA', 'SSD']
+                              : ['VA', 'SSD', 'APPS']
+                          const showAll = (isManager || isQA) && (allowed.includes('All') || allowed.length > 1)
                           return (
                             <>
-                              {showAll && <option value="All" style={{ background: '#0a1628' }}>All Teams</option>}
+                              {showAll && <option value="All" style={{ background: '#0a1628' }}>All Teams (VA & SSD)</option>}
                               {(allowed.includes('VA') || allowed.includes('All') || userRole === 'master' || userRole === 'superadmin') && <option value="VA" style={{ background: '#0a1628' }}>VA Specialists</option>}
                               {(allowed.includes('SSD') || allowed.includes('All') || userRole === 'master' || userRole === 'superadmin') && <option value="SSD" style={{ background: '#0a1628' }}>SSD Specialists</option>}
                             </>
@@ -724,7 +736,8 @@ export default function TimeOffPage() {
                 const specs = activeSpecialists.filter(s => selectedLobFilter === 'All' || s.lob === selectedLobFilter)
                 
                 // Approved off for day
-                const approvedList = requests.filter(r => 
+                const calendarSource = isManager ? requests : coverageRequests
+                const approvedList = calendarSource.filter(r => 
                   r.status === 'Approved' && 
                   r.start_date <= dateStr && 
                   r.end_date >= dateStr &&
@@ -733,7 +746,7 @@ export default function TimeOffPage() {
                 const approvedUsernames = approvedList.map(r => r.username)
 
                 // Pending requests for day
-                const pendingList = requests.filter(r => 
+                const pendingList = calendarSource.filter(r => 
                   r.status === 'Pending' && 
                   r.start_date <= dateStr && 
                   r.end_date >= dateStr &&

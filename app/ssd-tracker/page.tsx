@@ -61,7 +61,8 @@ export default function SSDTrackerPage() {
   const userLob = user?.lob || 'SSD'
   const isSuper = userRole === 'master' || userRole === 'superadmin'
   const isAdmin = userRole === 'admin'
-  const isSSDTeam = userLob === 'SSD' || isSuper || (isAdmin && (user?.permissions?.allowedLobs?.includes('SSD') || user?.permissions?.allowedLobs?.includes('All')))
+  const isQA = userRole === 'qa'
+  const isSSDTeam = userLob === 'SSD' || isSuper || isQA || (isAdmin && (user?.permissions?.allowedLobs?.includes('SSD') || user?.permissions?.allowedLobs?.includes('All')))
   const canManageTeam = isSuper || (isAdmin && (user?.permissions?.allowedLobs?.includes('SSD') || user?.permissions?.allowedLobs?.includes('All') || userLob === 'SSD'))
 
   const [from, setFrom] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'))
@@ -624,6 +625,11 @@ export default function SSDTrackerPage() {
               <span style={{ background: 'rgba(59,130,246,0.2)', color: '#60a5fa', border: '1px solid rgba(59,130,246,0.4)', padding: '3px 10px', borderRadius: 20, fontSize: 12, fontWeight: 700 }}>
                 Social Security Disability
               </span>
+              {isQA && (
+                <span style={{ background: 'rgba(6,182,212,0.15)', color: '#22d3ee', border: '1px solid rgba(6,182,212,0.35)', padding: '3px 10px', borderRadius: 20, fontSize: 11, fontWeight: 700 }}>
+                  🔍 QA Audit View (Read-Only)
+                </span>
+              )}
             </div>
             <p style={{ color: 'var(--text-secondary)', fontSize: 14, margin: 0 }}>
               Live SSD Intake workflow tracker replicating the master spreadsheet.
@@ -687,7 +693,16 @@ export default function SSDTrackerPage() {
                 )}
               </>
             )}
-            {trackerMode === 'leads' && (
+            {isQA && (
+              <button
+                className="btn-secondary"
+                style={{ padding: '8px 16px', fontSize: 13 }}
+                onClick={trackerMode === 'leads' ? handleExportExcel : handleExportConvertedExcel}
+              >
+                {trackerMode === 'leads' ? '📤 Export XLSX' : '📤 Export Converted XLSX'}
+              </button>
+            )}
+            {trackerMode === 'leads' && !isQA && (
               <button
                 className="btn-primary"
                 style={{ padding: '8px 18px', fontSize: 13, fontWeight: 700 }}
@@ -917,7 +932,7 @@ export default function SSDTrackerPage() {
               onChange={(e) => setSearchQuery(e.target.value)}
             />
 
-            {(isSuper || isAdmin) && (
+            {(isSuper || isAdmin || isQA) && (
               <select
                 className="input-field"
                 style={{ width: 190, fontSize: 13, margin: 0, background: 'rgba(255,255,255,0.05)', color: '#fff' }}
@@ -1103,7 +1118,7 @@ export default function SSDTrackerPage() {
                   <th style={{ padding: '10px 12px' }}>Status</th>
                   <th style={{ padding: '10px 12px' }}>Outcome / Notes</th>
                   <th style={{ padding: '10px 12px', textAlign: 'center' }}>Aging</th>
-                  <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
+                  {!isQA && <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -1188,6 +1203,7 @@ export default function SSDTrackerPage() {
                           <span style={{ color: 'var(--text-secondary)', fontSize: 11 }}>Completed</span>
                         )}
                       </td>
+                      {!isQA && (
                       <td style={{ padding: '12px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                         {isPending && (
                           <>
@@ -1220,6 +1236,7 @@ export default function SSDTrackerPage() {
                           🗑️
                         </button>
                       </td>
+                      )}
                     </tr>
                   )
                 })}
@@ -1357,7 +1374,7 @@ export default function SSDTrackerPage() {
               }}
             />
 
-            {(isSuper || isAdmin) && (
+            {(isSuper || isAdmin || isQA) && (
               <select
                 className="input-field"
                 style={{ width: 200, fontSize: 13, margin: 0, background: 'rgba(255,255,255,0.05)', color: '#fff' }}

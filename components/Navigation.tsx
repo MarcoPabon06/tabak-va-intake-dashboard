@@ -40,6 +40,7 @@ export default function Navigation() {
   const role = user?.role || 'regular'
   const isSuper = role === 'master' || role === 'superadmin'
   const isAdmin = role === 'admin'
+  const isQA = role === 'qa'
   const perms = user?.permissions
 
   const userName = session?.user?.name || 'User'
@@ -110,9 +111,7 @@ export default function Navigation() {
     }
 
     if (role === 'qa') {
-      if (['/dashboard', '/va-tracker', '/ssd-tracker', '/qa-entry', '/qa', '/coaching', '/time-off', '/guide'].includes(link.href)) return true
-      if (link.href === '/apps-team') return userLob === 'APPS' || allowedLobs.includes('APPS') || allowedLobs.includes('All')
-      return false
+      return ['/dashboard', '/va-tracker', '/ssd-tracker', '/qa-entry', '/qa', '/coaching', '/time-off', '/guide'].includes(link.href)
     }
 
     if (role === 'regular') {
@@ -212,7 +211,9 @@ export default function Navigation() {
                 ? 'linear-gradient(135deg, #b82105, #e11d48)'
                 : isAdmin
                   ? 'linear-gradient(135deg, #7c3aed, #2563eb)'
-                  : 'linear-gradient(135deg, #475569, #64748b)',
+                  : isQA
+                    ? 'linear-gradient(135deg, #0891b2, #0d9488)'
+                    : 'linear-gradient(135deg, #475569, #64748b)',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -256,7 +257,7 @@ export default function Navigation() {
             <div style={{ minWidth: 0 }}>
               <div style={{ fontWeight: 800, fontSize: 14, letterSpacing: '-0.01em' }}>Tabak LLC</div>
               <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 500 }}>
-                {isSuper ? 'Super Admin' : isAdmin ? 'Team Lead Admin' : 'Specialist View'}
+                {isSuper ? 'Super Admin' : isAdmin ? 'Team Lead Admin' : isQA ? 'Quality Analyst' : 'Specialist View'}
               </div>
             </div>
           </div>
@@ -300,7 +301,13 @@ export default function Navigation() {
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, overflow: 'hidden' }}>
               <div style={{
                 width: 32, height: 32, borderRadius: '50%',
-                background: isSuper ? 'linear-gradient(135deg, #b82105, #e11d48)' : isAdmin ? 'linear-gradient(135deg, #7c3aed, #2563eb)' : 'linear-gradient(135deg, #475569, #64748b)',
+                background: isSuper
+                  ? 'linear-gradient(135deg, #b82105, #e11d48)'
+                  : isAdmin
+                    ? 'linear-gradient(135deg, #7c3aed, #2563eb)'
+                    : isQA
+                      ? 'linear-gradient(135deg, #0891b2, #0d9488)'
+                      : 'linear-gradient(135deg, #475569, #64748b)',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 fontSize: 13, fontWeight: 700, flexShrink: 0, color: '#fff',
               }}>
@@ -309,8 +316,21 @@ export default function Navigation() {
               <div style={{ overflow: 'hidden' }}>
                 <div style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{userName}</div>
                 <div style={{ fontSize: 11 }}>
-                  <span className={`badge ${isSuper ? 'badge-accent' : isAdmin ? 'badge-primary' : 'badge-success'}`} style={{ padding: '1px 7px', fontSize: 10 }}>
-                    {isSuper ? 'Super Admin' : isAdmin ? 'Admin' : 'Specialist'}
+                  <span
+                    className={`badge ${isSuper ? 'badge-accent' : isAdmin ? 'badge-primary' : isQA ? '' : 'badge-success'}`}
+                    style={{
+                      padding: '1px 7px',
+                      fontSize: 10,
+                      ...(isQA
+                        ? {
+                            background: 'rgba(6, 182, 212, 0.16)',
+                            color: '#22d3ee',
+                            border: '1px solid rgba(6, 182, 212, 0.35)',
+                          }
+                        : {}),
+                    }}
+                  >
+                    {isSuper ? 'Super Admin' : isAdmin ? 'Admin' : isQA ? 'Quality Analyst' : 'Specialist'}
                   </span>
                 </div>
               </div>

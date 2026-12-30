@@ -8,7 +8,14 @@ import path from 'path'
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession(authOptions)
-    if (!session || (session.user as any)?.role !== 'master') {
+    const role = (session?.user as any)?.role
+    const perms = (session?.user as any)?.permissions
+    const canManagePip =
+      role === 'master' ||
+      role === 'superadmin' ||
+      role === 'qa' ||
+      (role === 'admin' && Boolean(perms?.canManageCoaching))
+    if (!session || !canManagePip) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
