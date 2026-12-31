@@ -93,7 +93,7 @@ function LoginPageContent() {
         <div style={{ textAlign: 'center', marginBottom: 36 }}>
           <img
             src="/logo.png"
-            alt="Tabak LLC Logo"
+            alt="Tabak Law, LLC Logo"
             style={{
               width: 64,
               height: 64,
@@ -105,10 +105,10 @@ function LoginPageContent() {
             }}
           />
           <h1 style={{ fontSize: 28, fontWeight: 800, letterSpacing: '-0.02em' }}>
-            <span className="gradient-text">Tabak LLC</span>
+            <span className="gradient-text">Tabak Law, LLC</span>
           </h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 14, marginTop: 6 }}>
-            Veterans Benefits · Team Dashboard
+            VA &amp; SSD Intake · Team Dashboard
           </p>
         </div>
 
@@ -325,7 +325,7 @@ function LoginPageContent() {
         </div>
 
         <p style={{ textAlign: 'center', marginTop: 24, fontSize: 12, color: 'var(--text-muted)' }}>
-          Tabak LLC · Veterans Benefits Division · {new Date().getFullYear()}
+          Tabak Law, LLC · VA &amp; SSD Intake Teams · {new Date().getFullYear()}
         </p>
       </div>
 

@@ -91,7 +91,7 @@ export default function ForcedChangePasswordPage() {
         <div style={{ textAlign: 'center', marginBottom: 28 }}>
           <img
             src="/logo.png"
-            alt="Tabak LLC Logo"
+            alt="Tabak Law, LLC Logo"
             style={{
               width: 58,
               height: 58,

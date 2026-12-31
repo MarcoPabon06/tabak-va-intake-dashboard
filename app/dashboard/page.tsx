@@ -191,7 +191,7 @@ export default function DashboardPage() {
               {isRegular ? 'My Dashboard' : 'Team Performance'}
             </h1>
             <p style={{ color: 'var(--text-secondary)', fontSize: 14 }}>
-              {selectedLob === 'SSD' ? 'Social Security Disability Division' : selectedLob === 'VA' ? 'Veterans Benefits Division' : 'Unified Division'} · Tabak LLC
+              {selectedLob === 'SSD' ? 'Social Security Disability Division' : selectedLob === 'VA' ? 'Veterans Benefits Division' : 'VA & SSD Intake Teams'} · Tabak Law, LLC
             </p>
           </div>
 

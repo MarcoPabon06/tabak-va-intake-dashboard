@@ -164,7 +164,7 @@ export default function Navigation() {
 
           <img
             src="/logo.png"
-            alt="Tabak LLC Logo"
+            alt="Tabak Law, LLC Logo"
             style={{
               width: 30,
               height: 30,
@@ -177,7 +177,7 @@ export default function Navigation() {
 
           <div style={{ minWidth: 0 }}>
             <div style={{ fontWeight: 800, fontSize: 13.5, letterSpacing: '-0.01em', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              Tabak LLC
+              Tabak Law, LLC
             </div>
             <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {activeNavLabel}
@@ -244,7 +244,7 @@ export default function Navigation() {
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             <img
               src="/logo.png"
-              alt="Tabak LLC Logo"
+              alt="Tabak Law, LLC Logo"
               style={{
                 width: 36,
                 height: 36,
@@ -255,7 +255,7 @@ export default function Navigation() {
               }}
             />
             <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 800, fontSize: 14, letterSpacing: '-0.01em' }}>Tabak LLC</div>
+              <div style={{ fontWeight: 800, fontSize: 14, letterSpacing: '-0.01em' }}>Tabak Law, LLC</div>
               <div style={{ fontSize: 10, color: 'var(--text-muted)', fontWeight: 500 }}>
                 {isSuper ? 'Super Admin' : isAdmin ? 'Team Lead Admin' : isQA ? 'Quality Analyst' : 'Specialist View'}
               </div>

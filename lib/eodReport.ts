@@ -103,7 +103,7 @@ export function generateEODReportHtml(params: EODReportParams): { html: string; 
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Tabak LLC EOD Report - ${lobLabel}</title>
+  <title>Tabak Law, LLC EOD Report - ${lobLabel}</title>
 </head>
 <body style="margin: 0; padding: 10px; font-family: Calibri, Arial, sans-serif; background-color: #ffffff; color: #000000;">
   <div style="max-width: 900px; margin: 0 auto;">
@@ -112,7 +112,7 @@ export function generateEODReportHtml(params: EODReportParams): { html: string; 
     <table style="width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 13px;">
       <tr>
         <th colspan="2" style="background-color: #205527; color: #ffffff; font-size: 16px; font-weight: bold; padding: 6px 10px; text-align: center; border: 1px solid #000000;">
-          Tabak LLC EOD Report
+          Tabak Law, LLC EOD Report
         </th>
       </tr>
       <tr>
@@ -179,7 +179,7 @@ export function generateEODReportHtml(params: EODReportParams): { html: string; 
 </body>
 </html>`
 
-    const text = `Tabak LLC EOD Report - ${lobLabel}\nDate: ${dateDisplay}\nTeam Leader: ${teamLeader} | Manager: ${teamManager}\n\nSummary:\nTotal Apps: ${totalApps} | Converted: ${totalConverted} | Pending: ${totalPending} | Conv. Rate: ${overallRate}\n`
+    const text = `Tabak Law, LLC EOD Report - ${lobLabel}\nDate: ${dateDisplay}\nTeam Leader: ${teamLeader} | Manager: ${teamManager}\n\nSummary:\nTotal Apps: ${totalApps} | Converted: ${totalConverted} | Pending: ${totalPending} | Conv. Rate: ${overallRate}\n`
     return { html, text }
   }
 
@@ -312,7 +312,7 @@ export function generateEODReportHtml(params: EODReportParams): { html: string; 
       </tr>
       <tr>
         <td style="width: 30%; font-weight: bold; padding: 4px 8px; border: 1px solid #000000; text-align: center; background-color: #ffffff;">Client</td>
-        <td style="padding: 4px 8px; border: 1px solid #000000; text-align: center; background-color: #ffffff;">Tabak Law LLC</td>
+        <td style="padding: 4px 8px; border: 1px solid #000000; text-align: center; background-color: #ffffff;">Tabak Law, LLC</td>
       </tr>
       <tr>
         <td style="font-weight: bold; padding: 4px 8px; border: 1px solid #000000; text-align: center; background-color: #ffffff;">LOB</td>
@@ -545,7 +545,7 @@ export function generateEODReportHtml(params: EODReportParams): { html: string; 
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Tabak LLC EOD Report - ${lobLabel}</title>
+  <title>Tabak Law, LLC EOD Report - ${lobLabel}</title>
 </head>
 <body style="margin: 0; padding: 10px; font-family: Calibri, Arial, sans-serif; background-color: #ffffff; color: #000000;">
   <div style="max-width: 1050px; margin: 0 auto;">
@@ -554,7 +554,7 @@ export function generateEODReportHtml(params: EODReportParams): { html: string; 
     <table style="width: 100%; border-collapse: collapse; margin-bottom: 6px; font-size: 13px;">
       <tr>
         <th colspan="2" style="background-color: #205527; color: #ffffff; font-size: 16px; font-weight: bold; padding: 6px 10px; text-align: center; border: 1px solid #000000;">
-          Tabak LLC EOD Report
+          Tabak Law, LLC EOD Report
         </th>
       </tr>
       <tr>
@@ -666,7 +666,7 @@ export function generateEODReportHtml(params: EODReportParams): { html: string; 
 </body>
 </html>`
 
-  const text = `Tabak LLC EOD Report - ${lobLabel}\nDate: ${dateDisplay}\nTeam Leader: ${teamLeader} | Manager: ${teamManager} | Schedule: ${schedule}\n\nAttendance:\nPresent: ${presentCount} | Tardy: ${tardyCount} | Absent: ${absentCount}\n\nDaily Performance Summary:\nTotal: CAPD ${totalCapd} | Inbound ${totalInbound} | Rejected ${totalRejected} | CRH ${totalCrh} | Signed ${totalSigned} | Unsigned ${totalUnsigned} | Total Case Wanted ${totalCaseWanted} | Signed Rate ${totalSuccessRate} | Running Signed ${totalRunningSigned} | Running Unsigned ${totalRunningUnsigned}\n`
+  const text = `Tabak Law, LLC EOD Report - ${lobLabel}\nDate: ${dateDisplay}\nTeam Leader: ${teamLeader} | Manager: ${teamManager} | Schedule: ${schedule}\n\nAttendance:\nPresent: ${presentCount} | Tardy: ${tardyCount} | Absent: ${absentCount}\n\nDaily Performance Summary:\nTotal: CAPD ${totalCapd} | Inbound ${totalInbound} | Rejected ${totalRejected} | CRH ${totalCrh} | Signed ${totalSigned} | Unsigned ${totalUnsigned} | Total Case Wanted ${totalCaseWanted} | Signed Rate ${totalSuccessRate} | Running Signed ${totalRunningSigned} | Running Unsigned ${totalRunningUnsigned}\n`
 
   return { html, text }
 }

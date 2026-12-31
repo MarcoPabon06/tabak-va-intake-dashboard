@@ -27,7 +27,7 @@ export async function POST() {
             M365 Integration Test
           </div>
           <h1 style="font-size: 20px; font-weight: 800; color: #ffffff; margin: 0 0 4px 0;">🎉 Power Automate Webhook Verified</h1>
-          <div style="font-size: 13px; color: #94a3b8;">Tabak Law Internal Management System</div>
+          <div style="font-size: 13px; color: #94a3b8;">Tabak Law, LLC Internal Management System</div>
         </div>
 
         <div style="padding: 28px;">

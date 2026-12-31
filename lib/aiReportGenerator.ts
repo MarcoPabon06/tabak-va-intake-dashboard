@@ -278,7 +278,7 @@ export function buildReportPrompt(metrics: MetricSummary, params: ReportGenerati
     monthly: 'Comprehensive Monthly Operations Review: Full-spectrum operational analysis covering departmental KPIs, specialist rankings, pipeline conversion health, and strategic monthly goals.',
   }
 
-  const systemPrompt = `You are a Chief Operations Officer and Senior Legal Intake Analytics Director for Tabak LLC, a premier law firm specializing in Veterans Benefits (VA) and Social Security Disability (SSD) intake and SSA filings.
+  const systemPrompt = `You are a Chief Operations Officer and Senior Legal Intake Analytics Director for Tabak Law, LLC, a premier law firm specializing in Veterans Benefits (VA) and Social Security Disability (SSD) intake and SSA filings.
 Your task is to write an executive-grade, comprehensive, and highly articulate management report based ONLY on the verified database performance metrics provided.
 
 Guiding Principles:
@@ -296,7 +296,7 @@ Guiding Principles:
    - 4. Strategic Action Items & Management Recommendations (3-5 concrete tactical next steps).
 5. Formatting: Use clean Markdown headers (###), bold key figures, bullet points, and clean Markdown tables for legibility.`
 
-  const userPrompt = `Generate a detailed "${styleDescriptions[params.reportStyle]}" report for Tabak LLC.
+  const userPrompt = `Generate a detailed "${styleDescriptions[params.reportStyle]}" report for Tabak Law, LLC.
 
 REPORT PARAMETERS:
 - Timeframe: ${metrics.from} to ${metrics.to}
@@ -543,7 +543,7 @@ export function convertMarkdownToOutlookHtml(markdown: string, meta: { title: st
   <!-- Header Banner -->
   <div style="background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%); color: #ffffff; padding: 18px 24px; border-radius: 6px; margin-bottom: 20px;">
     <div style="font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: #93c5fd; font-weight: 700; margin-bottom: 4px;">
-      Tabak LLC · Executive Operations Intelligence
+      Tabak Law, LLC · Executive Operations Intelligence
     </div>
     <h1 style="font-size: 20px; margin: 0 0 6px 0; color: #ffffff; font-weight: 800;">${meta.title}</h1>
     <div style="font-size: 13px; color: #cbd5e1;">
@@ -558,7 +558,7 @@ export function convertMarkdownToOutlookHtml(markdown: string, meta: { title: st
 
   <!-- Footer -->
   <div style="margin-top: 24px; padding-top: 14px; border-top: 1px solid #e2e8f0; font-size: 11px; color: #64748b; text-align: center;">
-    Confidential · Prepared for Tabak LLC Leadership · Generated on ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+    Confidential · Prepared for Tabak Law, LLC Leadership · Generated on ${new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
   </div>
 </div>
   `

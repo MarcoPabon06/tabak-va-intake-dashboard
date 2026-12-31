@@ -111,7 +111,7 @@ function ResetPasswordContent() {
         <div style={{ textAlign: 'center', marginBottom: 30 }}>
           <img
             src="/logo.png"
-            alt="Tabak LLC Logo"
+            alt="Tabak Law, LLC Logo"
             style={{
               width: 58,
               height: 58,
@@ -123,10 +123,10 @@ function ResetPasswordContent() {
             }}
           />
           <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.02em' }}>
-            <span className="gradient-text">Tabak LLC</span>
+            <span className="gradient-text">Tabak Law, LLC</span>
           </h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 13, marginTop: 4 }}>
-            Secure Password Reset
+            VA &amp; SSD Intake · Secure Password Reset
           </p>
         </div>
 
