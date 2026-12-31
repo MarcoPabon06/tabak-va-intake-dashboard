@@ -10,6 +10,7 @@ import {
   getAppBaseUrl,
   sendPasswordResetWebhookNotification,
 } from '@/lib/webhook'
+import { recordAdminActivity } from '@/lib/audit'
 
 function resolveBaseUrl(req: NextRequest): string {
   const configured = getAppBaseUrl()
@@ -107,6 +108,18 @@ export async function POST(req: NextRequest) {
       emailError = result.error
     }
   }
+
+  recordAdminActivity({
+    actorUsername: (session.user as any)?.email || session.user?.name || 'admin',
+    actorName: adminActor,
+    actorRole: uRole,
+    action: sendEmail ? 'ADMIN_RESET_LINK_EMAILED' : 'ADMIN_RESET_LINK_GENERATED',
+    category: 'SECURITY',
+    targetType: 'user',
+    targetId: user.username,
+    details: `Generated 30-min one-time reset link for "${user.display_name || user.username}"${sendEmail ? ` (emailSent=${emailSent})` : ''}.`,
+    severity: 'WARNING',
+  })
 
   return NextResponse.json({
     success: true,

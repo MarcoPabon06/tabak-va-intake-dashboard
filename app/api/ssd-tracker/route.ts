@@ -5,6 +5,7 @@ import getDb from '@/lib/db'
 import { sanitizeCellText, maskSensitivePII, maskClientName } from '@/lib/security'
 import { getBusinessTimestamp } from '@/lib/dateUtils'
 import { SSD_STATUS_OPTIONS, SSD_CLAIM_TYPES, SSD_OUTCOME_REASONS } from '@/lib/ssdTrackerConstants'
+import { recordAdminActivity } from '@/lib/audit'
 export { SSD_STATUS_OPTIONS, SSD_CLAIM_TYPES, SSD_OUTCOME_REASONS }
 
 export function isAuthorizedForSsdTracker(session: any): boolean {
@@ -601,6 +602,20 @@ export async function DELETE(req: NextRequest) {
     }
     if (deletedCount === 0) {
       return NextResponse.json({ error: 'Lead record(s) not found or already deleted' }, { status: 404 })
+    }
+
+    if (deletedCount > 0 && (canManageAll || deletedCount > 1)) {
+      recordAdminActivity({
+        actorUsername: sessionUsername || sessionDisplayName,
+        actorName: sessionDisplayName,
+        actorRole: userRole,
+        action: deletedCount > 1 ? 'SSD_LEADS_BULK_DELETED' : 'SSD_LEAD_DELETED',
+        category: 'DATA_DELETE',
+        targetType: 'ssd_lead_records',
+        targetId: `${deletedCount} record(s)`,
+        details: `Deleted ${deletedCount} SSD lead record${deletedCount === 1 ? '' : 's'}.`,
+        severity: deletedCount > 1 ? 'WARNING' : 'INFO',
+      })
     }
 
     return NextResponse.json({

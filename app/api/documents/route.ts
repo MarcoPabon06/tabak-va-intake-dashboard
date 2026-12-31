@@ -5,6 +5,7 @@ import getDb from '@/lib/db'
 import { sendNotification } from '@/lib/notifications'
 import { formatIssueDate, syncMemoHeaderDate } from '@/lib/documentHelpers'
 import { sendDocumentIssuedWebhookNotification } from '@/lib/webhook'
+import { recordAdminActivity } from '@/lib/audit'
 
 export async function GET(req: NextRequest) {
   try {
@@ -308,7 +309,20 @@ export async function DELETE(req: NextRequest) {
     }
 
     const db = getDb()
+    const docRow = db.prepare('SELECT title FROM communication_documents WHERE id = ?').get(id) as { title?: string } | undefined
     db.prepare("UPDATE communication_documents SET status = 'ARCHIVED' WHERE id = ?").run(id)
+
+    recordAdminActivity({
+      actorUsername: user.email || user.name || 'admin',
+      actorName: user.name,
+      actorRole: user.role,
+      action: 'DOCUMENT_ARCHIVED',
+      category: 'DOCUMENTS',
+      targetType: 'communication_document',
+      targetId: String(id),
+      details: `Archived communication "${docRow?.title || `ID #${id}`}".`,
+      severity: 'INFO',
+    })
 
     return NextResponse.json({ success: true, message: 'Document archived successfully' })
   } catch (err: any) {

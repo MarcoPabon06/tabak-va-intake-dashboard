@@ -599,7 +599,15 @@ export default function SSDTrackerPage() {
     )
   }
 
-  // Computed paginated entries
+  // Computed paginated entries & Pending Review aging alerts
+  const overduePendingReviewCount = useMemo(() => {
+    return entries.filter(
+      (e) =>
+        e.status === 'Intake Complete - Pending Review' &&
+        differenceInDays(new Date(), new Date(e.date)) >= 2
+    ).length
+  }, [entries])
+
   const totalRecords = entries.length
   const totalPages = pageSize === 'all' ? 1 : Math.ceil(totalRecords / (pageSize as number)) || 1
   const paginatedEntries = useMemo(() => {
@@ -774,6 +782,51 @@ export default function SSDTrackerPage() {
 
         {trackerMode === 'leads' && (
           <div>
+            {/* Overdue Pending Review Attention Banner (2+ days in Intake Complete - Pending Review) */}
+            {overduePendingReviewCount > 0 && (
+              <div
+                className="glass-card fade-in"
+                style={{
+                  padding: '13px 18px',
+                  marginBottom: 18,
+                  background: 'rgba(99, 102, 241, 0.12)',
+                  border: '1px solid rgba(129, 140, 248, 0.45)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                  <span style={{ fontSize: 18 }}>🚨</span>
+                  <span>
+                    <strong style={{ color: '#a5b4fc' }}>Pending Review Aging Alert:</strong>{' '}
+                    <strong>{overduePendingReviewCount}</strong> SSD lead{overduePendingReviewCount === 1 ? '' : 's'} have been in{' '}
+                    <strong>&quot;Intake Complete - Pending Review&quot;</strong> for 2+ days and need review.
+                  </span>
+                </div>
+                {activeTab !== 'pending_review' && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('pending_review')}
+                    style={{
+                      padding: '6px 14px',
+                      borderRadius: 8,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: '#6366f1',
+                      color: '#fff',
+                      border: 'none',
+                    }}
+                  >
+                    📋 Review Pending Queue →
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* KPI Summary Cards */}
             {summary && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 14, marginBottom: 24 }}>
@@ -1194,6 +1247,20 @@ export default function SSDTrackerPage() {
                             fontWeight: 700,
                           }}>
                             {daysOld}d pending
+                          </span>
+                        ) : record.status === 'Intake Complete - Pending Review' ? (
+                          <span
+                            style={{
+                              background: daysOld >= 2 ? 'rgba(239,68,68,0.2)' : 'rgba(99,102,241,0.2)',
+                              color: daysOld >= 2 ? '#f87171' : '#a5b4fc',
+                              border: daysOld >= 2 ? '1px solid rgba(239,68,68,0.4)' : '1px solid rgba(99,102,241,0.35)',
+                              padding: '2px 8px',
+                              borderRadius: 12,
+                              fontSize: 11,
+                              fontWeight: 700,
+                            }}
+                          >
+                            {daysOld >= 2 ? '🚨' : '⏳'} {daysOld}d in review
                           </span>
                         ) : record.status === 'Signed E-Sign' ? (
                           <span style={{ color: '#34d399', fontSize: 11, fontWeight: 600 }}>

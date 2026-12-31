@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import Navigation from '@/components/Navigation'
+import AdminOperationsPanel from '@/components/AdminOperationsPanel'
 
 interface GoalConfig {
   key: string
@@ -584,6 +585,9 @@ export default function SettingsPage() {
 
               {/* Security Suite & Upload Audit Trail */}
               <SecurityAuditTrailCard />
+
+              {/* Safe Online SQLite Backup & Admin Activity Audit Log */}
+              <AdminOperationsPanel />
             </>
           )}
         </div>

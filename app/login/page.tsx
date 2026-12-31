@@ -36,6 +36,9 @@ function LoginPageContent() {
     setLoading(false)
     if (res?.ok) {
       router.replace('/dashboard')
+    } else if (res?.error?.startsWith('LOCKED:')) {
+      const mins = res.error.split(':')[1] || '15'
+      setError(`Too many failed sign-in attempts. Please wait ${mins} minute${mins === '1' ? '' : 's'} before trying again, or click "Forgot password?" below.`)
     } else {
       setError('Invalid username or password')
     }

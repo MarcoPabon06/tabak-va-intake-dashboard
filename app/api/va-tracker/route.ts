@@ -5,6 +5,7 @@ import getDb from '@/lib/db'
 import { sanitizeCellText, maskSensitivePII, maskClientName } from '@/lib/security'
 import { getBusinessTimestamp } from '@/lib/dateUtils'
 import { VA_STATUS_OPTIONS, VA_OUTCOME_REASONS } from '@/lib/vaTrackerConstants'
+import { recordAdminActivity } from '@/lib/audit'
 export { VA_STATUS_OPTIONS, VA_OUTCOME_REASONS }
 
 export function isAuthorizedForVaTracker(session: any): boolean {
@@ -512,6 +513,20 @@ export async function DELETE(req: NextRequest) {
     }
     if (deletedCount === 0) {
       return NextResponse.json({ error: 'Lead record(s) not found or already deleted' }, { status: 404 })
+    }
+
+    if (deletedCount > 0 && (canManageAll || deletedCount > 1)) {
+      recordAdminActivity({
+        actorUsername: sessionUsername || sessionDisplayName,
+        actorName: sessionDisplayName,
+        actorRole: userRole,
+        action: deletedCount > 1 ? 'VA_LEADS_BULK_DELETED' : 'VA_LEAD_DELETED',
+        category: 'DATA_DELETE',
+        targetType: 'va_lead_records',
+        targetId: `${deletedCount} record(s)`,
+        details: `Deleted ${deletedCount} VA lead record${deletedCount === 1 ? '' : 's'}.`,
+        severity: deletedCount > 1 ? 'WARNING' : 'INFO',
+      })
     }
 
     return NextResponse.json({

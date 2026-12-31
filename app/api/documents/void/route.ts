@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import getDb from '@/lib/db'
 import { sendNotification } from '@/lib/notifications'
 import { sendDocumentVoidedWebhookNotification } from '@/lib/webhook'
+import { recordAdminActivity } from '@/lib/audit'
 
 export async function POST(req: NextRequest) {
   try {
@@ -67,6 +68,18 @@ export async function POST(req: NextRequest) {
     })
 
     voidTransaction()
+
+    recordAdminActivity({
+      actorUsername: user.email || user.username || voidedByName,
+      actorName: voidedByName,
+      actorRole: user.role,
+      action: 'DOCUMENT_VOIDED',
+      category: 'DOCUMENTS',
+      targetType: 'communication_document',
+      targetId: String(document_id),
+      details: `Voided communication "${doc.title}". Reason: ${void_reason.trim()}`,
+      severity: 'WARNING',
+    })
 
     // 3. Dispatch real-time in-app and email notifications to all assigned specialists
     let emailSent = false

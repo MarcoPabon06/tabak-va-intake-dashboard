@@ -4,6 +4,7 @@ import { authOptions } from '@/lib/auth'
 import getDb from '@/lib/db'
 import bcrypt from 'bcryptjs'
 import { invalidateUserResetTokens } from '@/lib/password'
+import { recordAdminActivity } from '@/lib/audit'
 
 // GET /api/users
 export async function GET(req: NextRequest) {
@@ -66,6 +67,17 @@ export async function POST(req: NextRequest) {
     const actualDisplayName = (display_name || username).trim()
     db.prepare('INSERT OR IGNORE INTO agents (name, active, lob) VALUES (?, 1, ?)').run(actualDisplayName, userLob)
 
+    recordAdminActivity({
+      actorUsername: (session.user as any)?.email || session.user?.name || 'admin',
+      actorName: session.user?.name,
+      actorRole: uRole,
+      action: 'USER_CREATED',
+      category: 'USER_MGMT',
+      targetType: 'user',
+      targetId: username,
+      details: `Created user "${actualDisplayName}" (${username}) with role=${role}, lob=${userLob}.`,
+    })
+
     return NextResponse.json({ success: true, id: result.lastInsertRowid })
   } catch (e: any) {
     if (e.message?.includes('UNIQUE')) {
@@ -107,8 +119,65 @@ export async function PATCH(req: NextRequest) {
     )
   }
 
-  // Get display name of the user being modified
-  const user = db.prepare('SELECT display_name FROM users WHERE id = ?').get(id) as { display_name?: string } | undefined
+  // Get username and display name of the user being modified
+  const user = db.prepare('SELECT username, display_name, role, active FROM users WHERE id = ?').get(id) as
+    | { username?: string; display_name?: string; role?: string; active?: number }
+    | undefined
+
+  const actorUsername = (session.user as any)?.email || session.user?.name || 'admin'
+  const targetLabel = user?.display_name || user?.username || `ID #${id}`
+
+  if (password) {
+    recordAdminActivity({
+      actorUsername,
+      actorName: session.user?.name,
+      actorRole: uRole,
+      action: 'ADMIN_PASSWORD_HARD_RESET',
+      category: 'SECURITY',
+      targetType: 'user',
+      targetId: user?.username || String(id),
+      details: `Admin set temporary password for "${targetLabel}" (requireChange=${Boolean(must_change_password)}).`,
+      severity: 'WARNING',
+    })
+  }
+  if (role && role !== user?.role) {
+    recordAdminActivity({
+      actorUsername,
+      actorName: session.user?.name,
+      actorRole: uRole,
+      action: 'USER_ROLE_CHANGED',
+      category: 'USER_MGMT',
+      targetType: 'user',
+      targetId: user?.username || String(id),
+      details: `Changed role for "${targetLabel}" from ${user?.role || 'unknown'} to ${role}.`,
+      severity: 'WARNING',
+    })
+  }
+  if (active !== undefined) {
+    recordAdminActivity({
+      actorUsername,
+      actorName: session.user?.name,
+      actorRole: uRole,
+      action: active ? 'USER_ACTIVATED' : 'USER_DEACTIVATED',
+      category: 'USER_MGMT',
+      targetType: 'user',
+      targetId: user?.username || String(id),
+      details: `${active ? 'Activated' : 'Deactivated'} user account "${targetLabel}".`,
+      severity: active ? 'INFO' : 'WARNING',
+    })
+  }
+  if (permissions !== undefined) {
+    recordAdminActivity({
+      actorUsername,
+      actorName: session.user?.name,
+      actorRole: uRole,
+      action: 'USER_PERMISSIONS_UPDATED',
+      category: 'USER_MGMT',
+      targetType: 'user',
+      targetId: user?.username || String(id),
+      details: `Updated custom permissions matrix for "${targetLabel}".`,
+    })
+  }
 
   if (active !== undefined) {
     db.prepare('UPDATE users SET active = ? WHERE id = ?').run(active ? 1 : 0, id)

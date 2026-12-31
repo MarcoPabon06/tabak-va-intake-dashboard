@@ -315,6 +315,23 @@ function initSchema(db: Database.Database) {
       ip_address TEXT,
       created_at TEXT DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS admin_activity_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_username TEXT NOT NULL,
+      actor_name TEXT,
+      actor_role TEXT,
+      action TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'ADMIN',
+      target_type TEXT,
+      target_id TEXT,
+      details TEXT,
+      severity TEXT DEFAULT 'INFO',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_admin_activity_created ON admin_activity_logs(created_at);
+    CREATE INDEX IF NOT EXISTS idx_admin_activity_category ON admin_activity_logs(category);
+    CREATE INDEX IF NOT EXISTS idx_admin_activity_action ON admin_activity_logs(action);
     CREATE INDEX IF NOT EXISTS idx_upload_audit_user ON upload_audit_logs(username);
     CREATE INDEX IF NOT EXISTS idx_upload_audit_type ON upload_audit_logs(upload_type);
     CREATE INDEX IF NOT EXISTS idx_upload_audit_date ON upload_audit_logs(created_at);

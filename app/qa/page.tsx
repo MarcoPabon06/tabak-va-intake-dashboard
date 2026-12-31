@@ -11,6 +11,7 @@ import {
 interface Evaluation {
   id: number
   agent_name: string
+  lob?: string
   evaluator_name: string | null
   call_id: string | null
   eval_date: string
@@ -879,6 +880,7 @@ export default function QAPage() {
   const [submittingRequest, setSubmittingRequest] = useState(false)
   const [requestError, setRequestError] = useState('')
   const [selectedLob, setSelectedLob] = useState<string>('')
+  const [allDivisionEvals, setAllDivisionEvals] = useState<Evaluation[]>([])
 
   const userRole = (session?.user as any)?.role || 'regular'
   const userPerms = (session?.user as any)?.permissions
@@ -918,6 +920,13 @@ export default function QAPage() {
       .then((data) => setEvals(Array.isArray(data) ? data : []))
       .catch(() => setEvals([]))
       .finally(() => setLoading(false))
+
+    if (isMaster) {
+      fetch('/api/qa?lob=All')
+        .then((r) => r.json())
+        .then((data) => setAllDivisionEvals(Array.isArray(data) ? data : []))
+        .catch(() => setAllDivisionEvals([]))
+    }
   }
 
   useEffect(() => {
@@ -997,6 +1006,43 @@ export default function QAPage() {
 
   const bestPerformer = agentSummaries[0]
   const needsCoaching = agentSummaries.filter((a) => a.avg < 70)
+
+  // ── Root-Cause Category Breakdown (Team-wide, sorted lowest % first) ──
+  const teamCategoryBreakdown = CATEGORIES.map((c) => {
+    const avgPoints = evals.length > 0
+      ? Math.round((evals.reduce((s, e) => s + ((e as any)[c.key] || 0), 0) / evals.length) * 10) / 10
+      : 0
+    const pct = c.max > 0 ? Math.round((avgPoints / c.max) * 100) : 0
+    return { ...c, avgPoints, pct }
+  }).sort((a, b) => a.pct - b.pct)
+
+  const topGapCategory = teamCategoryBreakdown[0]
+  const totalZtFlags = evals.reduce(
+    (sum, e) =>
+      sum +
+      (e.zt_attorney_escalation ? 1 : 0) +
+      (e.zt_legal_misrepresentation ? 1 : 0) +
+      (e.zt_undocumented ? 1 : 0),
+    0
+  )
+
+  // ── VA vs. SSD Division Comparison ──
+  const buildDivisionSummary = (divLob: 'VA' | 'SSD') => {
+    const list = allDivisionEvals.filter((e) => (e.lob || 'VA') === divLob)
+    const avg = list.length > 0
+      ? Math.round((list.reduce((s, e) => s + e.overall_score, 0) / list.length) * 10) / 10
+      : 0
+    const pendingAck = list.filter((e) => !e.status || e.status === 'Pending Acknowledgement').length
+    const weakest = list.length > 0
+      ? CATEGORIES.map((c) => {
+          const avgPts = list.reduce((s, e) => s + ((e as any)[c.key] || 0), 0) / list.length
+          return { label: c.label, pct: Math.round((avgPts / c.max) * 100) }
+        }).sort((a, b) => a.pct - b.pct)[0]
+      : null
+    return { lob: divLob, count: list.length, avg, tier: getTier(avg), pendingAck, weakest }
+  }
+  const vaDivStats = buildDivisionSummary('VA')
+  const ssdDivStats = buildDivisionSummary('SSD')
 
   // ── Regular user data ──
   const myEvals = evals.filter((e) => e.agent_name === userName)
@@ -1333,7 +1379,144 @@ export default function QAPage() {
                 )}
               </div>
             ) : (
-              /* Agent Table */
+              <>
+              {/* QA Root-Cause Analytics & VA vs. SSD Quality Comparison */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 18, marginBottom: 22 }}>
+                {/* Root-Cause Category Breakdown */}
+                <div className="glass-card fade-in" style={{ padding: '20px 24px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+                    <div>
+                      <h3 style={{ fontSize: 14, fontWeight: 800, color: '#fff', margin: 0 }}>
+                        🎯 Root-Cause Category Performance
+                      </h3>
+                      <p style={{ fontSize: 11.5, color: 'var(--text-muted)', margin: '3px 0 0' }}>
+                        Sorted lowest-to-highest to spotlight top team coaching priorities
+                      </p>
+                    </div>
+                    {totalZtFlags > 0 && (
+                      <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 9px', borderRadius: 8, background: 'rgba(239,68,68,0.16)', color: '#f87171', border: '1px solid rgba(239,68,68,0.35)' }}>
+                        🚨 {totalZtFlags} Zero-Tolerance Flag{totalZtFlags === 1 ? '' : 's'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {teamCategoryBreakdown.map((cat, idx) => {
+                      const isLowest = idx === 0 && cat.pct < 85
+                      const barColor = cat.pct >= 85 ? '#10b981' : cat.pct >= 70 ? '#f59e0b' : '#ef4444'
+                      return (
+                        <div key={cat.key}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, marginBottom: 4 }}>
+                            <span style={{ fontWeight: isLowest ? 700 : 600, color: isLowest ? '#fbbf24' : '#e2e8f0', display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span>{cat.label}</span>
+                              {isLowest && (
+                                <span style={{ fontSize: 9.5, fontWeight: 800, padding: '1px 6px', borderRadius: 6, background: 'rgba(245,158,11,0.18)', color: '#fbbf24', border: '1px solid rgba(245,158,11,0.35)' }}>
+                                  TOP GAP
+                                </span>
+                              )}
+                            </span>
+                            <span style={{ fontWeight: 700, color: barColor }}>
+                              {cat.pct}% <span style={{ fontSize: 10.5, color: '#64748b', fontWeight: 500 }}>({cat.avgPoints}/{cat.max})</span>
+                            </span>
+                          </div>
+                          <div style={{ height: 7, borderRadius: 999, background: 'rgba(255,255,255,0.06)', overflow: 'hidden' }}>
+                            <div
+                              style={{
+                                width: `${Math.min(100, Math.max(0, cat.pct))}%`,
+                                height: '100%',
+                                borderRadius: 999,
+                                background: barColor,
+                                transition: 'width 0.3s ease',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+
+                  {topGapCategory && (
+                    <div style={{ marginTop: 14, padding: '9px 12px', borderRadius: 8, background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.22)', fontSize: 11.5, color: '#cbd5e1' }}>
+                      💡 <strong style={{ color: '#fbbf24' }}>Coaching Focus:</strong> Prioritizing <strong>{topGapCategory.label}</strong> ({topGapCategory.pct}% avg) will yield the fastest lift in overall QA scores.
+                    </div>
+                  )}
+                </div>
+
+                {/* VA vs. SSD Division Comparison */}
+                <div className="glass-card fade-in" style={{ padding: '20px 24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                  <div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
+                      <div>
+                        <h3 style={{ fontSize: 14, fontWeight: 800, color: '#fff', margin: 0 }}>
+                          ⚖️ VA vs. SSD Quality Comparison
+                        </h3>
+                        <p style={{ fontSize: 11.5, color: 'var(--text-muted)', margin: '3px 0 0' }}>
+                          Cross-division operational quality snapshot (click a division to filter)
+                        </p>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                      {[vaDivStats, ssdDivStats].map((div) => {
+                        const isSelected = selectedLob === div.lob
+                        const accent = div.lob === 'VA' ? '#b82105' : '#38bdf8'
+                        return (
+                          <div
+                            key={div.lob}
+                            onClick={() => setSelectedLob(div.lob)}
+                            style={{
+                              padding: '14px 16px',
+                              borderRadius: 12,
+                              cursor: 'pointer',
+                              background: isSelected ? `${accent}18` : 'rgba(255,255,255,0.025)',
+                              border: isSelected ? `1px solid ${accent}` : '1px solid rgba(255,255,255,0.08)',
+                              transition: 'all 0.2s',
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+                              <span style={{ fontSize: 12, fontWeight: 800, color: accent }}>
+                                {div.lob === 'VA' ? '🇺🇸 VA Intake' : '🛡️ SSD Intake'}
+                              </span>
+                              <span style={{ fontSize: 10, color: '#94a3b8' }}>{div.count} evals</span>
+                            </div>
+                            <div style={{ fontSize: 28, fontWeight: 900, color: div.count > 0 ? tierColor(div.tier) : '#64748b', lineHeight: 1.1 }}>
+                              {div.count > 0 ? `${div.avg}%` : '—'}
+                            </div>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: div.count > 0 ? tierColor(div.tier) : '#64748b', marginTop: 4 }}>
+                              {div.count > 0 ? div.tier : 'No evaluations yet'}
+                            </div>
+                            <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: 11, color: '#94a3b8', display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              <span>Pending ACK: <strong style={{ color: div.pendingAck > 0 ? '#fbbf24' : '#10b981' }}>{div.pendingAck}</strong></span>
+                              {div.weakest && (
+                                <span>
+                                  Top Gap: <strong style={{ color: '#e2e8f0' }}>{div.weakest.label}</strong> ({div.weakest.pct}%)
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: 11.5, color: '#94a3b8' }}>
+                    <span>
+                      Viewing: <strong style={{ color: '#fff' }}>{selectedLob === 'All' ? 'Combined VA & SSD' : `${selectedLob} Team`}</strong>
+                    </span>
+                    {selectedLob !== 'All' && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLob('All')}
+                        style={{ background: 'none', border: 'none', color: '#60a5fa', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        View Combined (VA &amp; SSD) →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Agent Table */}
               <div className="glass-card fade-in" style={{ padding: '20px 24px' }}>
                 <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 16 }}>
                   Agent QA Breakdown
@@ -1434,6 +1617,7 @@ export default function QAPage() {
                   </table>
                 </div>
               </div>
+              </>
             )}
           </>
         ) : (

@@ -133,6 +133,7 @@ export default function CoachingPage() {
   // ── Calendar state ──
   const [calendarDate, setCalendarDate] = useState(new Date())
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null)
+  const [onlyOverdueFollowUps, setOnlyOverdueFollowUps] = useState(false)
 
   const userRole = (session?.user as any)?.role || 'regular'
   const userPerms = (session?.user as any)?.permissions
@@ -517,10 +518,22 @@ export default function CoachingPage() {
     }
   }
 
-  // Sessions to display (filters by clicked calendar date if active)
-  const displayedSessions = selectedCalendarDate
-    ? sessions.filter((s) => s.follow_up_date === selectedCalendarDate)
-    : sessions
+  // Compute overdue & due-today coaching follow-ups
+  const todayIso = new Date().toISOString().slice(0, 10)
+  const isSessionOverdue = (s: CoachingSession) =>
+    Boolean(s.follow_up_date && s.follow_up_status !== 'Completed' && s.follow_up_date < todayIso)
+  const isSessionDueToday = (s: CoachingSession) =>
+    Boolean(s.follow_up_date && s.follow_up_status !== 'Completed' && s.follow_up_date === todayIso)
+
+  const overdueFollowUpsCount = sessions.filter(isSessionOverdue).length
+  const dueTodayFollowUpsCount = sessions.filter(isSessionDueToday).length
+
+  // Sessions to display (filters by clicked calendar date or overdue toggle if active)
+  const displayedSessions = onlyOverdueFollowUps
+    ? sessions.filter((s) => isSessionOverdue(s) || isSessionDueToday(s))
+    : selectedCalendarDate
+      ? sessions.filter((s) => s.follow_up_date === selectedCalendarDate)
+      : sessions
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh' }}>
@@ -542,9 +555,32 @@ export default function CoachingPage() {
                 cursor: 'pointer',
                 borderBottom: hubTab === 'coaching' ? '2px solid #b82105' : 'none',
                 transition: 'color 0.2s',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
               }}
             >
-              🎯 Coaching Tracker
+              <span>🎯 Coaching Tracker</span>
+              {overdueFollowUpsCount > 0 && (
+                <span
+                  title={`${overdueFollowUpsCount} overdue coaching follow-up${overdueFollowUpsCount === 1 ? '' : 's'}`}
+                  style={{
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    borderRadius: '50%',
+                    minWidth: 18,
+                    height: 18,
+                    padding: '0 4px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  {overdueFollowUpsCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setHubTab('pip')}
@@ -645,6 +681,66 @@ export default function CoachingPage() {
         {/* ═══════════════════════════════════════════════ */}
         {hubTab === 'coaching' && (
           <>
+            {/* Overdue & Due-Today Follow-Up Alert Banner */}
+            {(overdueFollowUpsCount > 0 || dueTodayFollowUpsCount > 0) && (
+              <div
+                className="glass-card fade-in"
+                style={{
+                  padding: '14px 18px',
+                  marginBottom: 18,
+                  background: overdueFollowUpsCount > 0 ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.1)',
+                  border: `1px solid ${overdueFollowUpsCount > 0 ? 'rgba(239,68,68,0.35)' : 'rgba(245,158,11,0.35)'}`,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
+                  <span style={{ fontSize: 18 }}>{overdueFollowUpsCount > 0 ? '🚨' : '⏰'}</span>
+                  <div>
+                    <strong style={{ color: overdueFollowUpsCount > 0 ? '#f87171' : '#fbbf24' }}>
+                      Coaching Follow-Up Aging Alert:
+                    </strong>{' '}
+                    <span style={{ color: '#e2e8f0' }}>
+                      {overdueFollowUpsCount > 0 && (
+                        <>
+                          <strong>{overdueFollowUpsCount}</strong> overdue follow-up{overdueFollowUpsCount === 1 ? '' : 's'}
+                        </>
+                      )}
+                      {overdueFollowUpsCount > 0 && dueTodayFollowUpsCount > 0 && ' and '}
+                      {dueTodayFollowUpsCount > 0 && (
+                        <>
+                          <strong>{dueTodayFollowUpsCount}</strong> due today
+                        </>
+                      )}
+                      .
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyOverdueFollowUps((prev) => !prev)
+                    setSelectedCalendarDate(null)
+                  }}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 8,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    background: onlyOverdueFollowUps ? 'rgba(255,255,255,0.12)' : (overdueFollowUpsCount > 0 ? '#ef4444' : '#f59e0b'),
+                    color: '#fff',
+                    border: 'none',
+                  }}
+                >
+                  {onlyOverdueFollowUps ? '✕ Show All Sessions' : '🔍 Filter Overdue & Due Today'}
+                </button>
+              </div>
+            )}
+
             {/* Log Coaching Form */}
             {showForm && isMaster && (
               <div className="glass-card fade-in" style={{ padding: '24px 28px', marginBottom: 24, borderColor: 'rgba(184, 33, 5, 0.25)' }}>
@@ -889,13 +985,17 @@ export default function CoachingPage() {
                   </div>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    {displayedSessions.map((session) => (
+                    {displayedSessions.map((session) => {
+                      const overdueCard = isSessionOverdue(session)
+                      const dueTodayCard = isSessionDueToday(session)
+                      return (
                       <div
                         key={session.id}
                         className="glass-card fade-in"
                         style={{
                           padding: '20px 24px',
-                          borderLeft: '4px solid #b82105',
+                          borderLeft: overdueCard ? '4px solid #ef4444' : dueTodayCard ? '4px solid #f59e0b' : '4px solid #b82105',
+                          background: overdueCard ? 'rgba(239,68,68,0.04)' : undefined,
                           position: 'relative',
                         }}
                       >
@@ -1007,7 +1107,8 @@ export default function CoachingPage() {
                           </div>
                         )}
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                 )}
               </div>
