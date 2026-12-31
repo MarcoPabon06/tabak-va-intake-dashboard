@@ -1,139 +1,80 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useSession } from 'next-auth/react'
 import Navigation from '@/components/Navigation'
-
-interface CoachingSession {
-  id: number
-  agent_name: string
-  coach_name: string
-  session_date: string
-  focus_areas: string
-  linked_evaluation_id: number | null
-  discussion_notes: string | null
-  commitments_agent: string | null
-  commitments_coach: string | null
-  follow_up_date: string | null
-  follow_up_status?: 'Pending' | 'Completed' | 'Rescheduled' | null
-  follow_up_notes?: string | null
-  follow_up_completed_at?: string | null
-  updated_at?: string | null
-  last_edited_by?: string | null
-  created_at: string
-  linked_eval_date?: string | null
-  linked_eval_score?: number | null
-  linked_eval_call_id?: string | null
-}
-
-interface PipPlan {
-  id: number
-  agent_name: string
-  creator_name: string
-  start_date: string
-  end_date: string
-  target_score: number
-  current_avg_score: number | null
-  status: string // 'Active', 'Completed - Successful', 'Completed - Unsuccessful'
-  check_in_frequency: string | null
-  attachment_path: string | null
-  notes: string | null
-  created_at: string
-  evaluations?: {
-    id: number
-    eval_date: string
-    overall_score: number
-    call_id: string | null
-    tier: string
-  }[]
-}
-
-interface AgentOption {
-  id: number
-  name: string
-  active: number
-}
-
-interface EvaluationOption {
-  id: number
-  agent_name: string
-  eval_date: string
-  overall_score: number
-  call_id: string | null
-}
-
-const FOCUS_AREA_OPTIONS = [
-  'Objection Handling',
-  'Professional Introduction',
-  'Eligibility Assessment',
-  'Process & Deadline',
-  'Documentation in CRM',
-  'PK & Policies',
-  'Active Listening',
-  'Empathy & Tone',
-]
+import * as XLSX from 'xlsx'
+import {
+  CoachingSession,
+  PipPlan,
+  AgentOption,
+  EvaluationOption,
+  LogCoachingModal,
+  InitiatePipModal,
+  RequestCoachingModal,
+  EditCoachingModal,
+  CompleteFollowUpModal,
+  DeclineRequestModal,
+} from '@/components/CoachingModals'
 
 const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
-  'July', 'August', 'September', 'October', 'November', 'December'
+  'July', 'August', 'September', 'October', 'November', 'December',
 ]
+
+const DARK_OPTION_STYLE = { background: '#0a1628', color: '#fff' }
 
 export default function CoachingPage() {
   const { data: session } = useSession()
   const [hubTab, setHubTab] = useState<'coaching' | 'pip' | 'requests'>('coaching')
   const [sessions, setSessions] = useState<CoachingSession[]>([])
   const [pipPlans, setPipPlans] = useState<PipPlan[]>([])
+  const [requests, setRequests] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [pipLoading, setPipLoading] = useState(true)
+  const [requestsLoading, setRequestsLoading] = useState(true)
   const [agents, setAgents] = useState<AgentOption[]>([])
   const [evals, setEvals] = useState<EvaluationOption[]>([])
-  
-  // ── Requests Tracker State ──
-  const [requests, setRequests] = useState<any[]>([])
-  const [requestsLoading, setRequestsLoading] = useState(true)
-  const [coachingRequestId, setCoachingRequestId] = useState<number | null>(null)
-  const [declineRequestId, setDeclineRequestId] = useState<number | null>(null)
-  const [declineNotes, setDeclineNotes] = useState('')
-  const [submittingDecline, setSubmittingDecline] = useState(false)
 
-  // ── Edit & Follow-up Modal State ──
+  // Toast feedback
+  const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
+  const showToast = (text: string, type: 'success' | 'error' = 'success') => {
+    setToast({ type, text })
+    setTimeout(() => setToast(null), 4000)
+  }
+
+  // Modal states
+  const [showLogModal, setShowLogModal] = useState(false)
+  const [logPrefill, setLogPrefill] = useState<{
+    agent_name?: string
+    session_date?: string
+    linked_evaluation_id?: string
+    discussion_notes?: string
+    coaching_request_id?: number | null
+  } | null>(null)
+  const [showPipModal, setShowPipModal] = useState(false)
+  const [showRequestModal, setShowRequestModal] = useState(false)
   const [editingSession, setEditingSession] = useState<CoachingSession | null>(null)
   const [completingFollowUpSession, setCompletingFollowUpSession] = useState<CoachingSession | null>(null)
+  const [declineRequestId, setDeclineRequestId] = useState<number | null>(null)
 
-  // ── Toggle Forms ──
-  const [showForm, setShowForm] = useState(false)
-  const [showPipForm, setShowPipForm] = useState(false)
+  // Coaching Feed Filters & Pagination
+  const [searchQuery, setSearchQuery] = useState('')
+  const [lobFilter, setLobFilter] = useState<'ALL' | 'VA' | 'SSD'>('ALL')
+  const [agentFilter, setAgentFilter] = useState('ALL')
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OPEN' | 'OVERDUE' | 'COMPLETED'>('ALL')
+  const [currentPage, setCurrentPage] = useState(1)
+  const PAGE_SIZE = 10
 
-  // ── Coaching Form State ──
-  const [submitting, setSubmitting] = useState(false)
-  const [selectedAgent, setSelectedAgent] = useState('')
-  const [sessionDate, setSessionDate] = useState(new Date().toISOString().split('T')[0])
-  const [selectedFocus, setSelectedFocus] = useState<string[]>([])
-  const [linkedEvalId, setLinkedEvalId] = useState<string>('')
-  const [discussionNotes, setDiscussionNotes] = useState('')
-  const [commitmentsAgent, setCommitmentsAgent] = useState('')
-  const [commitmentsCoach, setCommitmentsCoach] = useState('')
-  const [followUpDate, setFollowUpDate] = useState('')
-  const [formError, setFormError] = useState('')
+  // Card expand/collapse state (stores manual overrides by session ID)
+  const [expandedCards, setExpandedCards] = useState<Record<number, boolean>>({})
 
-  // ── PIP Form State ──
-  const [pipSubmitting, setPipSubmitting] = useState(false)
-  const [selectedPipAgent, setSelectedPipAgent] = useState('')
-  const [pipStartDate, setPipStartDate] = useState(new Date().toISOString().split('T')[0])
-  const [pipEndDate, setPipEndDate] = useState('')
-  const [pipTargetScore, setPipTargetScore] = useState(80)
-  const [pipFrequency, setPipFrequency] = useState('Weekly')
-  const [pipNotes, setPipNotes] = useState('')
-  const [pipFile, setPipFile] = useState<File | null>(null)
-  const [pipFileUploading, setPipFileUploading] = useState(false)
-  const [pipFilePath, setPipFilePath] = useState('')
-  const [pipFormError, setPipFormError] = useState('')
-  const [pipDragging, setPipDragging] = useState(false)
+  // PIP Filter state
+  const [pipStatusFilter, setPipStatusFilter] = useState<'ALL' | 'Active' | 'Successful' | 'Unsuccessful'>('ALL')
 
-  // ── Calendar state ──
+  // Calendar state
   const [calendarDate, setCalendarDate] = useState(new Date())
   const [selectedCalendarDate, setSelectedCalendarDate] = useState<string | null>(null)
-  const [onlyOverdueFollowUps, setOnlyOverdueFollowUps] = useState(false)
 
   const userRole = (session?.user as any)?.role || 'regular'
   const userPerms = (session?.user as any)?.permissions
@@ -143,6 +84,8 @@ export default function CoachingPage() {
     userRole === 'qa' ||
     (userRole === 'admin' && Boolean(userPerms?.canManageCoaching))
   const userName = session?.user?.name || ''
+
+  const todayIso = new Date().toISOString().slice(0, 10)
 
   const fetchSessions = () => {
     const url = isMaster ? '/api/coaching' : `/api/coaching?agent=${encodeURIComponent(userName)}`
@@ -177,14 +120,17 @@ export default function CoachingPage() {
       fetchRequests()
 
       if (isMaster) {
-        // Fetch active agents
         fetch('/api/agents')
           .then((r) => r.json())
-          .then((data) => setAgents(data.filter((a: AgentOption) => a.active === 1)))
+          .then((data) => setAgents(Array.isArray(data) ? data.filter((a: AgentOption) => a.active === 1) : []))
           .catch(() => {})
 
-        // Fetch all evaluations for linking
         fetch('/api/qa')
+          .then((r) => r.json())
+          .then((data) => setEvals(Array.isArray(data) ? data : []))
+          .catch(() => {})
+      } else {
+        fetch(`/api/qa?agent=${encodeURIComponent(userName)}`)
           .then((r) => r.json())
           .then((data) => setEvals(Array.isArray(data) ? data : []))
           .catch(() => {})
@@ -192,60 +138,158 @@ export default function CoachingPage() {
     }
   }, [session, isMaster, userName])
 
-  const handleFocusToggle = (area: string) => {
-    setSelectedFocus((prev) =>
-      prev.includes(area) ? prev.filter((a) => a !== area) : [...prev, area]
-    )
+  // Reset pagination when filters change
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [searchQuery, lobFilter, agentFilter, statusFilter, selectedCalendarDate])
+
+  // Follow-up status helpers
+  const isSessionOverdue = (s: CoachingSession) =>
+    Boolean(s.follow_up_date && s.follow_up_status !== 'Completed' && s.follow_up_date < todayIso)
+  const isSessionDueToday = (s: CoachingSession) =>
+    Boolean(s.follow_up_date && s.follow_up_status !== 'Completed' && s.follow_up_date === todayIso)
+  const isSessionOpenFollowUp = (s: CoachingSession) =>
+    Boolean(s.follow_up_date && s.follow_up_status !== 'Completed')
+
+  // Summary Metrics
+  const overdueFollowUpsCount = sessions.filter(isSessionOverdue).length
+  const dueTodayFollowUpsCount = sessions.filter(isSessionDueToday).length
+  const openFollowUpsCount = sessions.filter(isSessionOpenFollowUp).length
+  const completedFollowUpsCount = sessions.filter((s) => s.follow_up_status === 'Completed').length
+  const activePipsCount = pipPlans.filter((p) => p.status === 'Active').length
+  const pendingRequestsCount = requests.filter((r) => r.status === 'Pending').length
+
+  // Unique specialists present in sessions for filter dropdown
+  const sessionSpecialists = useMemo(() => {
+    const names = Array.from(new Set(sessions.map((s) => s.agent_name).filter(Boolean)))
+    return names.sort((a, b) => a.localeCompare(b))
+  }, [sessions])
+
+  // Filtered sessions for the Coaching Feed
+  const filteredSessions = useMemo(() => {
+    return sessions.filter((s) => {
+      if (selectedCalendarDate && s.follow_up_date !== selectedCalendarDate) return false
+      if (lobFilter !== 'ALL' && (s.agent_lob || 'VA') !== lobFilter) return false
+      if (agentFilter !== 'ALL' && s.agent_name !== agentFilter) return false
+
+      if (statusFilter === 'OVERDUE' && !(isSessionOverdue(s) || isSessionDueToday(s))) return false
+      if (statusFilter === 'OPEN' && !isSessionOpenFollowUp(s)) return false
+      if (statusFilter === 'COMPLETED' && s.follow_up_status !== 'Completed') return false
+
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase()
+        const haystack = [
+          s.agent_name,
+          s.coach_name,
+          s.focus_areas,
+          s.discussion_notes || '',
+          s.commitments_agent || '',
+          s.commitments_coach || '',
+          s.follow_up_notes || '',
+        ]
+          .join(' ')
+          .toLowerCase()
+        if (!haystack.includes(q)) return false
+      }
+      return true
+    })
+  }, [sessions, selectedCalendarDate, lobFilter, agentFilter, statusFilter, searchQuery, todayIso])
+
+  const totalPages = Math.max(1, Math.ceil(filteredSessions.length / PAGE_SIZE))
+  const paginatedSessions = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE
+    return filteredSessions.slice(start, start + PAGE_SIZE)
+  }, [filteredSessions, currentPage])
+
+  // Open Follow-ups for the right sidebar (FIXED: strictly open/pending, Overdue -> Due Today -> Upcoming)
+  const openUpcomingFollowUps = useMemo(() => {
+    return sessions
+      .filter((s) => s.follow_up_date && s.follow_up_status !== 'Completed')
+      .sort((a, b) => (a.follow_up_date || '').localeCompare(b.follow_up_date || ''))
+      .slice(0, 6)
+  }, [sessions])
+
+  // Filtered PIP plans
+  const filteredPipPlans = useMemo(() => {
+    return pipPlans.filter((p) => {
+      if (pipStatusFilter === 'ALL') return true
+      if (pipStatusFilter === 'Active') return p.status === 'Active'
+      if (pipStatusFilter === 'Successful') return p.status.includes('Successful')
+      if (pipStatusFilter === 'Unsuccessful') return p.status.includes('Unsuccessful')
+      return true
+    })
+  }, [pipPlans, pipStatusFilter])
+
+  // Card expand/collapse logic: pending/overdue open by default, completed collapsed by default
+  const isCardExpanded = (s: CoachingSession) => {
+    if (expandedCards[s.id] !== undefined) return expandedCards[s.id]
+    return s.follow_up_status !== 'Completed'
+  }
+  const toggleCardExpanded = (s: CoachingSession) => {
+    const currently = isCardExpanded(s)
+    setExpandedCards((prev) => ({ ...prev, [s.id]: !currently }))
+  }
+  const setAllCardsExpanded = (expanded: boolean) => {
+    const next: Record<number, boolean> = {}
+    paginatedSessions.forEach((s) => {
+      next[s.id] = expanded
+    })
+    setExpandedCards((prev) => ({ ...prev, ...next }))
   }
 
-  const handleCreateSession = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!selectedAgent || !sessionDate || selectedFocus.length === 0) {
-      setFormError('Please select an agent, session date, and at least one focus area.')
-      return
-    }
-
-    setSubmitting(true)
-    setFormError('')
+  // Copy Coaching Summary to Clipboard (Outlook / Teams friendly)
+  const handleCopySummary = async (s: CoachingSession) => {
+    const summaryLines = [
+      `Tabak Law, LLC — Coaching Session Summary`,
+      `Specialist: ${s.agent_name}${s.agent_lob ? ` (${s.agent_lob})` : ''}`,
+      `Coach: ${s.coach_name} | Date: ${s.session_date}`,
+      `Focus Areas: ${s.focus_areas}`,
+      s.linked_eval_score != null
+        ? `Linked QA Call: ${s.linked_eval_score}% (${s.linked_eval_date}${s.linked_eval_call_id ? `, Call: ${s.linked_eval_call_id}` : ''})`
+        : null,
+      '',
+      s.discussion_notes ? `Discussion Summary:\n${s.discussion_notes}` : null,
+      s.commitments_agent ? `\nSpecialist Commitments:\n${s.commitments_agent}` : null,
+      s.commitments_coach ? `\nCoach Commitments:\n${s.commitments_coach}` : null,
+      s.follow_up_date
+        ? `\nFollow-Up: ${s.follow_up_date} (${s.follow_up_status || 'Pending'})`
+        : null,
+      s.follow_up_notes ? `Follow-Up Outcome:\n${s.follow_up_notes}` : null,
+    ].filter((l) => l !== null)
 
     try {
-      const res = await fetch('/api/coaching', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agent_name: selectedAgent,
-          session_date: sessionDate,
-          focus_areas: selectedFocus,
-          linked_evaluation_id: linkedEvalId ? Number(linkedEvalId) : null,
-          discussion_notes: discussionNotes,
-          commitments_agent: commitmentsAgent,
-          commitments_coach: commitmentsCoach,
-          follow_up_date: followUpDate || null,
-          coaching_request_id: coachingRequestId,
-        }),
-      })
-
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Failed to submit')
-
-      // Reset form
-      setSelectedAgent('')
-      setSelectedFocus([])
-      setLinkedEvalId('')
-      setDiscussionNotes('')
-      setCommitmentsAgent('')
-      setCommitmentsCoach('')
-      setFollowUpDate('')
-      setCoachingRequestId(null)
-      setShowForm(false)
-
-      fetchSessions()
-      fetchRequests()
-    } catch (err: any) {
-      setFormError(err.message)
-    } finally {
-      setSubmitting(false)
+      await navigator.clipboard.writeText(summaryLines.join('\n'))
+      showToast(`Copied coaching summary for ${s.agent_name} to clipboard!`)
+    } catch {
+      showToast('Could not copy automatically.', 'error')
     }
+  }
+
+  // Export filtered coaching sessions to Excel
+  const handleExportXlsx = () => {
+    if (filteredSessions.length === 0) {
+      showToast('No coaching sessions match the current filters to export.', 'error')
+      return
+    }
+    const rows = filteredSessions.map((s) => ({
+      'Session Date': s.session_date,
+      Specialist: s.agent_name,
+      Division: s.agent_lob || 'VA',
+      Coach: s.coach_name,
+      'Focus Areas': s.focus_areas,
+      'Linked QA Score': s.linked_eval_score != null ? `${s.linked_eval_score}%` : '',
+      'Discussion Notes': s.discussion_notes || '',
+      'Specialist Commitments': s.commitments_agent || '',
+      'Coach Commitments': s.commitments_coach || '',
+      'Follow-Up Date': s.follow_up_date || '',
+      'Follow-Up Status': s.follow_up_status || (s.follow_up_date ? 'Pending' : 'None'),
+      'Follow-Up Notes': s.follow_up_notes || '',
+    }))
+    const ws = XLSX.utils.json_to_sheet(rows)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Coaching Logs')
+    XLSX.writeFile(wb, `Tabak_Law_Coaching_Logs_${todayIso}.xlsx`)
+    showToast(`Exported ${rows.length} coaching session${rows.length === 1 ? '' : 's'} to Excel.`)
   }
 
   const handleDeleteSession = async (id: number) => {
@@ -253,85 +297,13 @@ export default function CoachingPage() {
     try {
       const res = await fetch(`/api/coaching?id=${id}`, { method: 'DELETE' })
       if (res.ok) {
+        showToast('Coaching session deleted.')
         fetchSessions()
+      } else {
+        showToast('Failed to delete coaching session.', 'error')
       }
-    } catch (err) {
-      console.error(err)
-    }
-  }
-
-  // ── PIP File Upload ──
-  const handlePdfUpload = async (fileToUpload: File) => {
-    if (!fileToUpload.name.toLowerCase().endsWith('.pdf')) {
-      setPipFormError('Only PDF files are allowed.')
-      return
-    }
-    setPipFile(fileToUpload)
-    setPipFileUploading(true)
-    setPipFormError('')
-    
-    const formData = new FormData()
-    formData.append('file', fileToUpload)
-
-    try {
-      const res = await fetch('/api/pip/upload', {
-        method: 'POST',
-        body: formData,
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Upload failed')
-      setPipFilePath(json.path)
-    } catch (err: any) {
-      setPipFormError(err.message)
-      setPipFile(null)
-    } finally {
-      setPipFileUploading(false)
-    }
-  }
-
-  const handlePipSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!selectedPipAgent || !pipStartDate || !pipEndDate || !pipTargetScore) {
-      setPipFormError('Please select an agent, start date, end date, and target score.')
-      return
-    }
-
-    setPipSubmitting(true)
-    setPipFormError('')
-
-    try {
-      const res = await fetch('/api/pip', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          agent_name: selectedPipAgent,
-          start_date: pipStartDate,
-          end_date: pipEndDate,
-          target_score: Number(pipTargetScore),
-          check_in_frequency: pipFrequency,
-          attachment_path: pipFilePath || null,
-          notes: pipNotes,
-        }),
-      })
-
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Failed to submit')
-
-      // Reset
-      setSelectedPipAgent('')
-      setPipEndDate('')
-      setPipTargetScore(80)
-      setPipFrequency('Weekly')
-      setPipNotes('')
-      setPipFile(null)
-      setPipFilePath('')
-      setShowPipForm(false)
-
-      fetchPipPlans()
-    } catch (err: any) {
-      setPipFormError(err.message)
-    } finally {
-      setPipSubmitting(false)
+    } catch {
+      showToast('Network error deleting session.', 'error')
     }
   }
 
@@ -343,10 +315,13 @@ export default function CoachingPage() {
         body: JSON.stringify({ id, status }),
       })
       if (res.ok) {
+        showToast(`PIP status updated to "${status}".`)
         fetchPipPlans()
+      } else {
+        showToast('Failed to update PIP status.', 'error')
       }
-    } catch (err) {
-      console.error(err)
+    } catch {
+      showToast('Network error updating PIP.', 'error')
     }
   }
 
@@ -355,338 +330,397 @@ export default function CoachingPage() {
     try {
       const res = await fetch(`/api/pip?id=${id}`, { method: 'DELETE' })
       if (res.ok) {
+        showToast('PIP plan deleted.')
         fetchPipPlans()
+      } else {
+        showToast('Failed to delete PIP plan.', 'error')
       }
-    } catch (err) {
-      console.error(err)
+    } catch {
+      showToast('Network error deleting PIP.', 'error')
     }
   }
 
   const handleScheduleRequestClick = (request: any) => {
-    setSelectedAgent(request.agent_name)
-    setSessionDate(request.preferred_date || new Date().toISOString().split('T')[0])
-    setLinkedEvalId(request.linked_evaluation_id ? String(request.linked_evaluation_id) : '')
-    setSelectedFocus([]) 
-    setDiscussionNotes(`Feedback request session. Agent notes: "${request.agent_notes}"`)
-    setCoachingRequestId(request.id)
-    setShowForm(true)
-    setHubTab('coaching')
+    setLogPrefill({
+      agent_name: request.agent_name,
+      session_date: request.preferred_date || todayIso,
+      linked_evaluation_id: request.linked_evaluation_id ? String(request.linked_evaluation_id) : '',
+      discussion_notes: `Feedback request session. Specialist notes: "${request.agent_notes}"`,
+      coaching_request_id: request.id,
+    })
+    setShowLogModal(true)
   }
 
-  const handleDeclineSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (declineRequestId === null || !declineNotes.trim()) return
-    setSubmittingDecline(true)
-    try {
-      const res = await fetch('/api/coaching/requests', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: declineRequestId,
-          status: 'Declined',
-          coach_notes: declineNotes.trim(),
-        }),
-      })
-      if (res.ok) {
-        setDeclineRequestId(null)
-        setDeclineNotes('')
-        fetchRequests()
-      }
-    } catch (err) {
-      console.error(err)
-    } finally {
-      setSubmittingDecline(false)
-    }
-  }
-
-  // Pre-calculate PIP Date ranges
-  const setPipPreset = (days: number) => {
-    const start = new Date(pipStartDate || new Date())
-    const end = new Date(start)
-    end.setDate(end.getDate() + days)
-    setPipEndDate(end.toISOString().split('T')[0])
-  }
-
-  // Filter evaluations list based on selected agent in form
-  const filteredEvals = evals.filter((e) => e.agent_name === selectedAgent)
-
-  // ── Month Calendar rendering helper math ──
-  const year = calendarDate.getFullYear()
-  const month = calendarDate.getMonth()
-
-  const firstDay = new Date(year, month, 1)
-  const startDay = firstDay.getDay()
-  const totalDays = new Date(year, month + 1, 0).getDate()
-  const prevMonthTotalDays = new Date(year, month, 0).getDate()
-
-  const handlePrevMonth = () => {
-    setCalendarDate(new Date(year, month - 1, 1))
-  }
-  const handleNextMonth = () => {
-    setCalendarDate(new Date(year, month + 1, 1))
-  }
-
-  const getCellDateString = (day: number) => {
-    const y = year
-    const m = String(month + 1).padStart(2, '0')
-    const d = String(day).padStart(2, '0')
-    return `${y}-${m}-${d}`
-  }
-
-  // Get followups scheduled in viewing month
-  const followUpSessionsMap: Record<string, CoachingSession[]> = {}
-  sessions.forEach((s) => {
-    if (s.follow_up_date) {
-      if (!followUpSessionsMap[s.follow_up_date]) {
-        followUpSessionsMap[s.follow_up_date] = []
-      }
-      followUpSessionsMap[s.follow_up_date].push(s)
-    }
-  })
-
-  // Get pending feedback requests mapped by preferred date
-  const pendingRequestsMap: Record<string, any[]> = {}
-  requests.forEach((r) => {
-    if (r.status === 'Pending' && r.preferred_date) {
-      if (!pendingRequestsMap[r.preferred_date]) {
-        pendingRequestsMap[r.preferred_date] = []
-      }
-      pendingRequestsMap[r.preferred_date].push(r)
-    }
-  })
-
-  // Date differences for alert badge
+  // Follow-up status pill helper
   const getFollowUpStatusBadge = (sessionItem: CoachingSession) => {
     const { follow_up_date: dateStr, follow_up_status: status, follow_up_completed_at: completedAt } = sessionItem
     if (!dateStr && !completedAt) return null
 
     if (status === 'Completed') {
       return (
-        <span style={{ fontSize: 10, fontWeight: 700, color: '#10b981', background: 'rgba(16,185,129,0.15)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(16,185,129,0.3)' }}>
-          ✅ Follow-up Completed {completedAt ? `(${completedAt.slice(0, 10)})` : ''}
+        <span style={{ fontSize: 10.5, fontWeight: 700, color: '#34d399', background: 'rgba(16,185,129,0.14)', padding: '2px 8px', borderRadius: 6, border: '1px solid rgba(16,185,129,0.3)' }}>
+          ✅ Completed {completedAt ? `(${completedAt.slice(0, 10)})` : ''}
         </span>
       )
     }
-
     if (!dateStr) return null
 
     const today = new Date()
     today.setHours(0, 0, 0, 0)
-    const targetDate = new Date(dateStr + 'T00:00:00')
-    const diffTime = targetDate.getTime() - today.getTime()
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24))
+    const targetDate = new Date(`${dateStr}T00:00:00`)
+    const diffDays = Math.ceil((targetDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
 
     if (diffDays > 0) {
       return (
-        <span style={{ fontSize: 10, fontWeight: 700, color: '#3b82f6', background: 'rgba(59,130,246,0.12)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(59,130,246,0.25)' }}>
-          🗓️ Follow-up in {diffDays} day{diffDays !== 1 ? 's' : ''} ({dateStr})
-        </span>
-      )
-    } else if (diffDays === 0) {
-      return (
-        <span style={{ fontSize: 10, fontWeight: 700, color: '#f59e0b', background: 'rgba(245,158,11,0.12)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(245,158,11,0.3)' }}>
-          ⚠️ Follow-up is TODAY! ({dateStr})
-        </span>
-      )
-    } else {
-      const absDays = Math.abs(diffDays)
-      return (
-        <span style={{ fontSize: 10, fontWeight: 700, color: '#ef4444', background: 'rgba(239,68,68,0.12)', padding: '2px 8px', borderRadius: 4, border: '1px solid rgba(239,68,68,0.3)' }}>
-          🚨 Overdue by {absDays} day{absDays !== 1 ? 's' : ''} ({dateStr})
+        <span style={{ fontSize: 10.5, fontWeight: 700, color: '#60a5fa', background: 'rgba(59,130,246,0.14)', padding: '2px 8px', borderRadius: 6, border: '1px solid rgba(59,130,246,0.3)' }}>
+          🗓️ In {diffDays}d ({dateStr})
         </span>
       )
     }
+    if (diffDays === 0) {
+      return (
+        <span style={{ fontSize: 10.5, fontWeight: 700, color: '#fbbf24', background: 'rgba(245,158,11,0.14)', padding: '2px 8px', borderRadius: 6, border: '1px solid rgba(245,158,11,0.35)' }}>
+          ⏰ Due Today ({dateStr})
+        </span>
+      )
+    }
+    const absDays = Math.abs(diffDays)
+    return (
+      <span style={{ fontSize: 10.5, fontWeight: 700, color: '#f87171', background: 'rgba(239,68,68,0.15)', padding: '2px 8px', borderRadius: 6, border: '1px solid rgba(239,68,68,0.35)' }}>
+        🚨 Overdue {absDays}d ({dateStr})
+      </span>
+    )
   }
 
-  // Calculate days elapsed for PIP progress bars
+  const getLobBadge = (lob?: string | null) => {
+    const clean = (lob || 'VA').toUpperCase()
+    const isSsd = clean === 'SSD'
+    return (
+      <span
+        style={{
+          fontSize: 10,
+          fontWeight: 800,
+          padding: '2px 7px',
+          borderRadius: 6,
+          background: isSsd ? 'rgba(56,189,248,0.14)' : 'rgba(184,33,5,0.18)',
+          color: isSsd ? '#38bdf8' : '#fca5a5',
+          border: `1px solid ${isSsd ? 'rgba(56,189,248,0.35)' : 'rgba(184,33,5,0.4)'}`,
+        }}
+      >
+        {clean}
+      </span>
+    )
+  }
+
+  // PIP time progress stats
   const getPipTimeStats = (startStr: string, endStr: string) => {
-    const start = new Date(startStr + 'T00:00:00')
-    const end = new Date(endStr + 'T00:00:00')
+    const start = new Date(`${startStr}T00:00:00`)
+    const end = new Date(`${endStr}T00:00:00`)
     const today = new Date()
     today.setHours(0, 0, 0, 0)
 
-    const totalDuration = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
+    const totalDuration = Math.max(1, Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)))
     const elapsed = Math.ceil((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
-
     const clampedElapsed = Math.max(0, Math.min(totalDuration, elapsed))
-    const pct = totalDuration > 0 ? (clampedElapsed / totalDuration) * 100 : 0
-
-    return {
-      total: totalDuration,
-      elapsed: clampedElapsed,
-      pct: Math.round(pct),
-    }
+    const pct = Math.round((clampedElapsed / totalDuration) * 100)
+    return { total: totalDuration, elapsed: clampedElapsed, pct }
   }
 
-  // Compute overdue & due-today coaching follow-ups
-  const todayIso = new Date().toISOString().slice(0, 10)
-  const isSessionOverdue = (s: CoachingSession) =>
-    Boolean(s.follow_up_date && s.follow_up_status !== 'Completed' && s.follow_up_date < todayIso)
-  const isSessionDueToday = (s: CoachingSession) =>
-    Boolean(s.follow_up_date && s.follow_up_status !== 'Completed' && s.follow_up_date === todayIso)
+  // Calendar math
+  const year = calendarDate.getFullYear()
+  const month = calendarDate.getMonth()
+  const firstDay = new Date(year, month, 1)
+  const startDay = firstDay.getDay()
+  const totalDays = new Date(year, month + 1, 0).getDate()
+  const prevMonthTotalDays = new Date(year, month, 0).getDate()
 
-  const overdueFollowUpsCount = sessions.filter(isSessionOverdue).length
-  const dueTodayFollowUpsCount = sessions.filter(isSessionDueToday).length
+  const getCellDateString = (day: number) =>
+    `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 
-  // Sessions to display (filters by clicked calendar date or overdue toggle if active)
-  const displayedSessions = onlyOverdueFollowUps
-    ? sessions.filter((s) => isSessionOverdue(s) || isSessionDueToday(s))
-    : selectedCalendarDate
-      ? sessions.filter((s) => s.follow_up_date === selectedCalendarDate)
-      : sessions
+  const followUpSessionsMap: Record<string, CoachingSession[]> = {}
+  sessions.forEach((s) => {
+    if (s.follow_up_date) {
+      if (!followUpSessionsMap[s.follow_up_date]) followUpSessionsMap[s.follow_up_date] = []
+      followUpSessionsMap[s.follow_up_date].push(s)
+    }
+  })
+
+  const pendingRequestsMap: Record<string, any[]> = {}
+  requests.forEach((r) => {
+    if (r.status === 'Pending' && r.preferred_date) {
+      if (!pendingRequestsMap[r.preferred_date]) pendingRequestsMap[r.preferred_date] = []
+      pendingRequestsMap[r.preferred_date].push(r)
+    }
+  })
+
+  const hasActiveFilters =
+    Boolean(searchQuery.trim()) ||
+    lobFilter !== 'ALL' ||
+    agentFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    Boolean(selectedCalendarDate)
 
   return (
     <div style={{ display: 'flex', minHeight: '100vh' }}>
       <Navigation />
-      <main style={{ flex: 1, marginLeft: 'var(--sidebar-width)', padding: '32px 36px', maxWidth: 1200 }}>
-        
-        {/* Navigation Tabs at Top */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24, borderBottom: '1px solid rgba(255,255,255,0.06)', paddingBottom: 10, flexWrap: 'wrap', gap: 12 }}>
-          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-            <button
-              onClick={() => setHubTab('coaching')}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: hubTab === 'coaching' ? '#b82105' : '#64748b',
-                fontSize: 15,
-                fontWeight: 800,
-                padding: '6px 12px',
-                cursor: 'pointer',
-                borderBottom: hubTab === 'coaching' ? '2px solid #b82105' : 'none',
-                transition: 'color 0.2s',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-              }}
-            >
-              <span>🎯 Coaching Tracker</span>
-              {overdueFollowUpsCount > 0 && (
-                <span
-                  title={`${overdueFollowUpsCount} overdue coaching follow-up${overdueFollowUpsCount === 1 ? '' : 's'}`}
+
+      <main style={{ flex: 1, marginLeft: 'var(--sidebar-width)', padding: '32px 32px', maxWidth: 1320 }}>
+        {/* 1. Proper Page Header + Role-Aware Actions */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 22, flexWrap: 'wrap', gap: 14 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 4 }}>
+              <span style={{ fontSize: 26 }}>🎯</span>
+              <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.02em', margin: 0 }}>
+                Coaching &amp; PIP Hub
+              </h1>
+            </div>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 13.5, margin: 0 }}>
+              {isMaster
+                ? 'Log 1-on-1 coaching check-ins, track follow-up commitments, manage specialist feedback requests, and oversee PIP milestones across VA & SSD.'
+                : 'Review your coaching takeaways, track commitments and PIP goals, or request a 1-on-1 coaching session anytime.'}
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            {isMaster ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '8px 14px', fontSize: 12.5, fontWeight: 700 }}
+                  onClick={handleExportXlsx}
+                >
+                  📤 Export XLSX
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
                   style={{
-                    background: '#ef4444',
-                    color: '#fff',
-                    fontSize: 10,
+                    padding: '8px 15px',
+                    fontSize: 12.5,
                     fontWeight: 700,
-                    borderRadius: '50%',
-                    minWidth: 18,
-                    height: 18,
-                    padding: '0 4px',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
+                    background: 'rgba(236,72,153,0.12)',
+                    borderColor: 'rgba(236,72,153,0.35)',
+                    color: '#f472b6',
+                  }}
+                  onClick={() => setShowPipModal(true)}
+                >
+                  📈 Initiate PIP Plan
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: '8px 16px', fontSize: 12.5, fontWeight: 700 }}
+                  onClick={() => {
+                    setLogPrefill(null)
+                    setShowLogModal(true)
                   }}
                 >
-                  {overdueFollowUpsCount}
-                </span>
-              )}
-            </button>
-            <button
-              onClick={() => setHubTab('pip')}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: hubTab === 'pip' ? '#ec4899' : '#64748b',
-                fontSize: 15,
-                fontWeight: 800,
-                padding: '6px 12px',
-                cursor: 'pointer',
-                borderBottom: hubTab === 'pip' ? '2px solid #ec4899' : 'none',
-                transition: 'color 0.2s',
-              }}
-            >
-              📈 PIP Plans Pipeline
-            </button>
-            {isMaster && (
+                  ✏️ Log Coaching Check-in
+                </button>
+              </>
+            ) : (
               <button
-                onClick={() => setHubTab('requests')}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: hubTab === 'requests' ? '#f59e0b' : '#64748b',
-                  fontSize: 15,
-                  fontWeight: 800,
-                  padding: '6px 12px',
-                  cursor: 'pointer',
-                  borderBottom: hubTab === 'requests' ? '2px solid #f59e0b' : 'none',
-                  transition: 'color 0.2s',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6
-                }}
+                type="button"
+                className="btn-primary"
+                style={{ padding: '9px 18px', fontSize: 13, fontWeight: 700 }}
+                onClick={() => setShowRequestModal(true)}
               >
-                <span>🙋‍♂️ Feedback Requests</span>
-                {requests.filter(r => r.status === 'Pending').length > 0 && (
-                  <span style={{
-                    background: '#f59e0b',
-                    color: '#fff',
-                    fontSize: 10,
-                    fontWeight: 700,
-                    borderRadius: '50%',
-                    minWidth: 18,
-                    height: 18,
-                    padding: '0 4px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center'
-                  }}>
-                    {requests.filter(r => r.status === 'Pending').length}
-                  </span>
-                )}
+                🙋‍♂️ Request 1-on-1 Coaching
               </button>
             )}
           </div>
+        </div>
 
-          {/* Action button corresponding to active tab */}
-          {isMaster && (
-            hubTab === 'coaching' ? (
-              <button
-                onClick={() => setShowForm(!showForm)}
-                style={{
-                  background: 'linear-gradient(135deg, #b82105, #4f46e5)',
-                  color: '#fff',
-                  border: 'none',
-                  padding: '8px 16px',
-                  borderRadius: 8,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                {showForm ? '✕ Close Form' : '✏️ Log Coaching Check-in'}
-              </button>
-            ) : hubTab === 'pip' ? (
-              <button
-                onClick={() => setShowPipForm(!showPipForm)}
-                style={{
-                  background: 'linear-gradient(135deg, #ec4899, #db2777)',
-                  color: '#fff',
-                  border: 'none',
-                  padding: '8px 16px',
-                  borderRadius: 8,
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                }}
-              >
-                {showPipForm ? '✕ Close Form' : ' Initiate PIP Plan'}
-              </button>
-            ) : null
-          )}
+        {/* Toast Feedback Banner */}
+        {toast && (
+          <div
+            className="fade-in"
+            style={{
+              background: toast.type === 'success' ? 'rgba(16,185,129,0.12)' : 'rgba(239,68,68,0.12)',
+              border: `1px solid ${toast.type === 'success' ? 'rgba(16,185,129,0.35)' : 'rgba(239,68,68,0.35)'}`,
+              color: toast.type === 'success' ? '#34d399' : '#f87171',
+              borderRadius: 10,
+              padding: '11px 16px',
+              marginBottom: 18,
+              fontSize: 13,
+              fontWeight: 600,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <span>{toast.type === 'success' ? '✅ ' : '❌ '}{toast.text}</span>
+            <button type="button" onClick={() => setToast(null)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700 }}>
+              ✕
+            </button>
+          </div>
+        )}
+
+        {/* 2. 4-Card KPI Summary Strip */}
+        <div className="responsive-grid-4" style={{ marginBottom: 22 }}>
+          <div
+            className="glass-card"
+            onClick={() => { setHubTab('coaching'); setStatusFilter('ALL'); setSelectedCalendarDate(null) }}
+            style={{ padding: '16px 20px', borderLeft: '4px solid #b82105', cursor: 'pointer' }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              📝 Coaching Sessions
+            </div>
+            <div style={{ fontSize: 26, fontWeight: 800, color: '#fff', margin: '4px 0 2px' }}>
+              {sessions.length}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {completedFollowUpsCount} follow-up{completedFollowUpsCount === 1 ? '' : 's'} closed
+            </div>
+          </div>
+
+          <div
+            className="glass-card"
+            onClick={() => { setHubTab('coaching'); setStatusFilter('OPEN'); setSelectedCalendarDate(null) }}
+            style={{ padding: '16px 20px', borderLeft: '4px solid #3b82f6', cursor: 'pointer' }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              🗓️ Open Follow-Ups
+            </div>
+            <div style={{ fontSize: 26, fontWeight: 800, color: '#60a5fa', margin: '4px 0 2px' }}>
+              {openFollowUpsCount}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {dueTodayFollowUpsCount > 0 ? `${dueTodayFollowUpsCount} due today` : 'Click to filter open items'}
+            </div>
+          </div>
+
+          <div
+            className="glass-card"
+            onClick={() => { setHubTab('coaching'); setStatusFilter('OVERDUE'); setSelectedCalendarDate(null) }}
+            style={{
+              padding: '16px 20px',
+              borderLeft: `4px solid ${overdueFollowUpsCount > 0 ? '#ef4444' : '#10b981'}`,
+              cursor: 'pointer',
+            }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              🚨 Overdue Reviews
+            </div>
+            <div style={{ fontSize: 26, fontWeight: 800, color: overdueFollowUpsCount > 0 ? '#f87171' : '#34d399', margin: '4px 0 2px' }}>
+              {overdueFollowUpsCount}
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {overdueFollowUpsCount > 0 ? 'Requires immediate check-in' : 'All follow-ups on track'}
+            </div>
+          </div>
+
+          <div
+            className="glass-card"
+            onClick={() => setHubTab(pendingRequestsCount > 0 ? 'requests' : 'pip')}
+            style={{ padding: '16px 20px', borderLeft: '4px solid #ec4899', cursor: 'pointer' }}
+          >
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              📈 Active PIPs &amp; Requests
+            </div>
+            <div style={{ fontSize: 26, fontWeight: 800, color: '#f472b6', margin: '4px 0 2px' }}>
+              {activePipsCount} <span style={{ fontSize: 14, fontWeight: 600, color: '#fbbf24' }}>· {pendingRequestsCount} req</span>
+            </div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              {activePipsCount} active PIP{activePipsCount === 1 ? '' : 's'} · {pendingRequestsCount} pending request{pendingRequestsCount === 1 ? '' : 's'}
+            </div>
+          </div>
+        </div>
+
+        {/* 3. Hub Navigation Tabs */}
+        <div
+          className="glass-card"
+          style={{
+            padding: '6px 10px',
+            display: 'inline-flex',
+            gap: 6,
+            marginBottom: 20,
+            flexWrap: 'wrap',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setHubTab('coaching')}
+            style={{
+              background: hubTab === 'coaching' ? '#b82105' : 'transparent',
+              color: hubTab === 'coaching' ? '#fff' : '#94a3b8',
+              border: 'none',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 700,
+              padding: '8px 16px',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+            }}
+          >
+            <span>🎯 Coaching Tracker</span>
+            {overdueFollowUpsCount > 0 && (
+              <span style={{ background: '#ef4444', color: '#fff', fontSize: 10, fontWeight: 800, borderRadius: 999, padding: '1px 6px' }}>
+                {overdueFollowUpsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHubTab('pip')}
+            style={{
+              background: hubTab === 'pip' ? '#be185d' : 'transparent',
+              color: hubTab === 'pip' ? '#fff' : '#94a3b8',
+              border: 'none',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 700,
+              padding: '8px 16px',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+            }}
+          >
+            <span>📈 PIP Plans ({pipPlans.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setHubTab('requests')}
+            style={{
+              background: hubTab === 'requests' ? '#d97706' : 'transparent',
+              color: hubTab === 'requests' ? '#fff' : '#94a3b8',
+              border: 'none',
+              borderRadius: 8,
+              fontSize: 13,
+              fontWeight: 700,
+              padding: '8px 16px',
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 7,
+            }}
+          >
+            <span>🙋‍♂️ {isMaster ? 'Feedback Requests' : 'My Coaching Requests'}</span>
+            {pendingRequestsCount > 0 && (
+              <span style={{ background: '#f59e0b', color: '#000', fontSize: 10, fontWeight: 800, borderRadius: 999, padding: '1px 6px' }}>
+                {pendingRequestsCount}
+              </span>
+            )}
+          </button>
         </div>
 
         {/* ═══════════════════════════════════════════════ */}
-        {/* 💡 VIEW 1: COACHING TRACKER                     */}
+        {/* VIEW 1: COACHING TRACKER                        */}
         {/* ═══════════════════════════════════════════════ */}
         {hubTab === 'coaching' && (
           <>
-            {/* Overdue & Due-Today Follow-Up Alert Banner */}
+            {/* Overdue & Due-Today Alert Banner */}
             {(overdueFollowUpsCount > 0 || dueTodayFollowUpsCount > 0) && (
               <div
                 className="glass-card fade-in"
                 style={{
-                  padding: '14px 18px',
+                  padding: '13px 18px',
                   marginBottom: 18,
                   background: overdueFollowUpsCount > 0 ? 'rgba(239,68,68,0.1)' : 'rgba(245,158,11,0.1)',
                   border: `1px solid ${overdueFollowUpsCount > 0 ? 'rgba(239,68,68,0.35)' : 'rgba(245,158,11,0.35)'}`,
@@ -705,24 +739,19 @@ export default function CoachingPage() {
                     </strong>{' '}
                     <span style={{ color: '#e2e8f0' }}>
                       {overdueFollowUpsCount > 0 && (
-                        <>
-                          <strong>{overdueFollowUpsCount}</strong> overdue follow-up{overdueFollowUpsCount === 1 ? '' : 's'}
-                        </>
+                        <><strong>{overdueFollowUpsCount}</strong> overdue follow-up{overdueFollowUpsCount === 1 ? '' : 's'}</>
                       )}
                       {overdueFollowUpsCount > 0 && dueTodayFollowUpsCount > 0 && ' and '}
                       {dueTodayFollowUpsCount > 0 && (
-                        <>
-                          <strong>{dueTodayFollowUpsCount}</strong> due today
-                        </>
-                      )}
-                      .
+                        <><strong>{dueTodayFollowUpsCount}</strong> due today</>
+                      )}.
                     </span>
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    setOnlyOverdueFollowUps((prev) => !prev)
+                    setStatusFilter((prev) => (prev === 'OVERDUE' ? 'ALL' : 'OVERDUE'))
                     setSelectedCalendarDate(null)
                   }}
                   style={{
@@ -731,242 +760,160 @@ export default function CoachingPage() {
                     fontSize: 12,
                     fontWeight: 700,
                     cursor: 'pointer',
-                    background: onlyOverdueFollowUps ? 'rgba(255,255,255,0.12)' : (overdueFollowUpsCount > 0 ? '#ef4444' : '#f59e0b'),
+                    background: statusFilter === 'OVERDUE' ? 'rgba(255,255,255,0.12)' : (overdueFollowUpsCount > 0 ? '#ef4444' : '#f59e0b'),
                     color: '#fff',
                     border: 'none',
                   }}
                 >
-                  {onlyOverdueFollowUps ? '✕ Show All Sessions' : '🔍 Filter Overdue & Due Today'}
+                  {statusFilter === 'OVERDUE' ? '✕ Show All Sessions' : '🔍 Filter Overdue & Due Today'}
                 </button>
               </div>
             )}
 
-            {/* Log Coaching Form */}
-            {showForm && isMaster && (
-              <div className="glass-card fade-in" style={{ padding: '24px 28px', marginBottom: 24, borderColor: 'rgba(184, 33, 5, 0.25)' }}>
-                <h3 style={{ fontSize: 15, fontWeight: 800, marginBottom: 16, color: '#e2e8f0' }}>New Coaching Check-in</h3>
-                {formError && (
-                  <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 16, color: '#ef4444', fontSize: 12, fontWeight: 600 }}>
-                    ❌ {formError}
-                  </div>
-                )}
-                <form onSubmit={handleCreateSession} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                  {/* Left Column */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Select Agent</label>
-                      <select
-                        value={selectedAgent}
-                        onChange={(e) => { setSelectedAgent(e.target.value); setLinkedEvalId(''); }}
-                        style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none' }}
-                      >
-                        <option value="">Select agent…</option>
-                        {agents.map((a) => (
-                          <option key={a.id} value={a.name}>{a.name}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Session Date</label>
-                      <input
-                        type="date"
-                        value={sessionDate}
-                        onChange={(e) => setSessionDate(e.target.value)}
-                        style={{ width: '100%', padding: '9px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none' }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Link to Graded Call (Optional)</label>
-                      <select
-                        value={linkedEvalId}
-                        disabled={!selectedAgent}
-                        onChange={(e) => setLinkedEvalId(e.target.value)}
-                        style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none', opacity: selectedAgent ? 1 : 0.5 }}
-                      >
-                        <option value="">Select graded call…</option>
-                        {filteredEvals.map((ev) => (
-                          <option key={ev.id} value={ev.id}>
-                            {ev.eval_date} — Score: {ev.overall_score}% {ev.call_id ? `(${ev.call_id})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 6 }}>Focus Areas</label>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                        {FOCUS_AREA_OPTIONS.map((area) => {
-                          const isSelected = selectedFocus.includes(area)
-                          return (
-                            <button
-                              key={area}
-                              type="button"
-                              onClick={() => handleFocusToggle(area)}
-                              style={{
-                                padding: '4px 10px',
-                                borderRadius: 14,
-                                fontSize: 11,
-                                fontWeight: 600,
-                                border: 'none',
-                                cursor: 'pointer',
-                                transition: 'all 0.2s',
-                                background: isSelected ? 'linear-gradient(135deg, #b82105, #4f46e5)' : 'rgba(255,255,255,0.06)',
-                                color: isSelected ? '#fff' : '#94a3b8',
-                              }}
-                            >
-                              {area}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Follow-up Date</label>
-                      <input
-                        type="date"
-                        value={followUpDate}
-                        onChange={(e) => setFollowUpDate(e.target.value)}
-                        style={{ width: '100%', padding: '9px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none' }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Right Column */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Discussion Notes</label>
-                      <textarea
-                        value={discussionNotes}
-                        onChange={(e) => setDiscussionNotes(e.target.value)}
-                        placeholder="Document call issues, coaching notes, performance targets..."
-                        rows={4}
-                        style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none', resize: 'vertical' }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Agent Commitments</label>
-                      <textarea
-                        value={commitmentsAgent}
-                        onChange={(e) => setCommitmentsAgent(e.target.value)}
-                        placeholder="Enter checklist items the agent committed to..."
-                        rows={3}
-                        style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none', resize: 'vertical' }}
-                      />
-                    </div>
-
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Coach Commitments</label>
-                      <textarea
-                        value={commitmentsCoach}
-                        onChange={(e) => setCommitmentsCoach(e.target.value)}
-                        placeholder="Enter checklist support you will provide..."
-                        rows={3}
-                        style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none', resize: 'vertical' }}
-                      />
-                    </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        onClick={() => setShowForm(false)}
-                        style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={submitting}
-                        style={{
-                          background: 'linear-gradient(135deg, #10b981, #059669)',
-                          color: '#fff',
-                          border: 'none',
-                          padding: '8px 20px',
-                          borderRadius: 6,
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          opacity: submitting ? 0.6 : 1,
-                        }}
-                      >
-                        {submitting ? 'Saving...' : '💾 Save Check-in'}
-                      </button>
-                    </div>
-                  </div>
-                </form>
-              </div>
-            )}
-
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 20 }}>
-              {/* Left Side: Sessions Feed */}
+            {/* Main 2-Column Split: Coaching Feed (Left) + Calendar & Open Follow-ups (Right) */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 22, alignItems: 'start' }}>
+              {/* LEFT: Filter Bar + Scannable Session Cards */}
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                  <h3 style={{ fontSize: 14, fontWeight: 700, color: 'var(--text-secondary)' }}>
-                    {selectedCalendarDate ? `Sessions Scheduled for ${selectedCalendarDate}` : 'Coaching Feed'}
-                  </h3>
-                  {selectedCalendarDate && (
-                    <button
-                      onClick={() => setSelectedCalendarDate(null)}
-                      style={{ background: 'rgba(255,255,255,0.06)', border: 'none', color: '#b82105', fontSize: 11, fontWeight: 700, padding: '3px 8px', borderRadius: 4, cursor: 'pointer' }}
-                    >
-                      ✕ Clear Calendar Filter
-                    </button>
-                  )}
+                {/* Search & Filter Toolbar */}
+                <div className="glass-card" style={{ padding: '14px 16px', marginBottom: 16 }}>
+                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+                    <input
+                      type="text"
+                      className="input-field"
+                      placeholder="🔍 Search specialist, focus area, notes..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      style={{ flex: 1, minWidth: 190, margin: 0, fontSize: 12.5, padding: '7px 12px' }}
+                    />
+
+                    {isMaster && (
+                      <>
+                        <select
+                          value={lobFilter}
+                          onChange={(e) => setLobFilter(e.target.value as any)}
+                          className="input-field"
+                          style={{ width: 130, margin: 0, fontSize: 12.5, padding: '7px 10px', background: 'rgba(255,255,255,0.05)', color: '#fff' }}
+                        >
+                          <option value="ALL" style={DARK_OPTION_STYLE}>All Teams</option>
+                          <option value="VA" style={DARK_OPTION_STYLE}>VA Intake</option>
+                          <option value="SSD" style={DARK_OPTION_STYLE}>SSD Intake</option>
+                        </select>
+
+                        <select
+                          value={agentFilter}
+                          onChange={(e) => setAgentFilter(e.target.value)}
+                          className="input-field"
+                          style={{ width: 170, margin: 0, fontSize: 12.5, padding: '7px 10px', background: 'rgba(255,255,255,0.05)', color: '#fff' }}
+                        >
+                          <option value="ALL" style={DARK_OPTION_STYLE}>All Specialists</option>
+                          {sessionSpecialists.map((name) => (
+                            <option key={name} value={name} style={DARK_OPTION_STYLE}>{name}</option>
+                          ))}
+                        </select>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Status Pills + Expand/Collapse Controls */}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {([
+                        { id: 'ALL', label: `All (${sessions.length})` },
+                        { id: 'OPEN', label: `Open (${openFollowUpsCount})` },
+                        { id: 'OVERDUE', label: `Overdue (${overdueFollowUpsCount + dueTodayFollowUpsCount})` },
+                        { id: 'COMPLETED', label: `Completed (${completedFollowUpsCount})` },
+                      ] as const).map((pill) => (
+                        <button
+                          key={pill.id}
+                          type="button"
+                          onClick={() => setStatusFilter(pill.id)}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: 999,
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            background: statusFilter === pill.id ? 'rgba(184,33,5,0.22)' : 'rgba(255,255,255,0.04)',
+                            color: statusFilter === pill.id ? '#fca5a5' : '#94a3b8',
+                            border: statusFilter === pill.id ? '1px solid rgba(239,68,68,0.45)' : '1px solid rgba(255,255,255,0.08)',
+                          }}
+                        >
+                          {pill.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 11.5 }}>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery('')
+                            setLobFilter('ALL')
+                            setAgentFilter('ALL')
+                            setStatusFilter('ALL')
+                            setSelectedCalendarDate(null)
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#f87171', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                        >
+                          ✕ Reset Filters
+                        </button>
+                      )}
+                      {paginatedSessions.length > 0 && (
+                        <div style={{ display: 'flex', gap: 8, color: '#94a3b8' }}>
+                          <button type="button" onClick={() => setAllCardsExpanded(true)} style={{ background: 'none', border: 'none', color: '#60a5fa', cursor: 'pointer', fontSize: 11, fontWeight: 600, padding: 0 }}>
+                            Expand All
+                          </button>
+                          <span>·</span>
+                          <button type="button" onClick={() => setAllCardsExpanded(false)} style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11, fontWeight: 600, padding: 0 }}>
+                            Collapse All
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                 </div>
 
+                {/* Calendar Date Context Callout (if selected) */}
+                {selectedCalendarDate && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, padding: '8px 14px', borderRadius: 8, background: 'rgba(184,33,5,0.12)', border: '1px solid rgba(184,33,5,0.3)', fontSize: 12.5 }}>
+                    <span>📅 Showing sessions scheduled for <strong>{selectedCalendarDate}</strong></span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCalendarDate(null)}
+                      style={{ background: 'none', border: 'none', color: '#fca5a5', fontWeight: 700, cursor: 'pointer', fontSize: 11.5 }}
+                    >
+                      ✕ Clear Date
+                    </button>
+                  </div>
+                )}
+
                 {selectedCalendarDate && pendingRequestsMap[selectedCalendarDate]?.length > 0 && (
-                  <div className="glass-card fade-in" style={{ padding: '16px 20px', marginBottom: 20, borderColor: 'rgba(245, 158, 11, 0.35)', background: 'rgba(245, 158, 11, 0.02)' }}>
-                    <h4 style={{ fontSize: 13, fontWeight: 700, color: '#f59e0b', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span>🙋‍♂️ Feedback Requests for {selectedCalendarDate}</span>
+                  <div className="glass-card fade-in" style={{ padding: '16px 20px', marginBottom: 16, borderColor: 'rgba(245, 158, 11, 0.35)', background: 'rgba(245, 158, 11, 0.04)' }}>
+                    <h4 style={{ fontSize: 13, fontWeight: 700, color: '#fbbf24', margin: '0 0 10px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span>🙋‍♂️ Feedback Requests Preferred on {selectedCalendarDate}</span>
                     </h4>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                       {pendingRequestsMap[selectedCalendarDate].map((req: any) => (
-                        <div key={req.id} style={{ background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.05)', padding: 12, borderRadius: 10 }}>
+                        <div key={req.id} style={{ background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.06)', padding: 12, borderRadius: 10 }}>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
                             <span style={{ fontWeight: 700, color: '#fff', fontSize: 13 }}>{req.agent_name}</span>
-                            {req.linked_eval_score && (
-                              <span style={{ fontSize: 11, color: '#a78bfa', background: 'rgba(167,139,250,0.1)', padding: '2px 6px', borderRadius: 4 }}>
+                            {req.linked_eval_score != null && (
+                              <span style={{ fontSize: 11, color: '#a78bfa', background: 'rgba(167,139,250,0.12)', padding: '2px 7px', borderRadius: 5 }}>
                                 QA Score: {req.linked_eval_score}%
                               </span>
                             )}
                           </div>
-                          <p style={{ color: '#94a3b8', fontSize: 12, marginBottom: 8, fontStyle: 'italic' }}>
-                            "{req.agent_notes}"
+                          <p style={{ color: '#94a3b8', fontSize: 12, margin: '0 0 8px', fontStyle: 'italic' }}>
+                            &quot;{req.agent_notes}&quot;
                           </p>
                           {isMaster && (
                             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                              <button
-                                onClick={() => setDeclineRequestId(req.id)}
-                                style={{
-                                  background: 'rgba(239, 68, 68, 0.15)',
-                                  color: '#ef4444',
-                                  border: '1px solid rgba(239, 68, 68, 0.25)',
-                                  padding: '4px 10px',
-                                  borderRadius: 6,
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  cursor: 'pointer'
-                                }}
-                              >
+                              <button type="button" className="btn-secondary" style={{ padding: '4px 10px', fontSize: 11, color: '#f87171', borderColor: 'rgba(239,68,68,0.35)' }} onClick={() => setDeclineRequestId(req.id)}>
                                 Decline
                               </button>
-                              <button
-                                onClick={() => handleScheduleRequestClick(req)}
-                                style={{
-                                  background: 'linear-gradient(135deg, #b82105, #4f46e5)',
-                                  color: '#fff',
-                                  border: 'none',
-                                  padding: '4px 12px',
-                                  borderRadius: 6,
-                                  fontSize: 11,
-                                  fontWeight: 700,
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                Schedule Session
+                              <button type="button" className="btn-primary" style={{ padding: '4px 12px', fontSize: 11 }} onClick={() => handleScheduleRequestClick(req)}>
+                                📅 Schedule Session
                               </button>
                             </div>
                           )}
@@ -976,218 +923,491 @@ export default function CoachingPage() {
                   </div>
                 )}
 
+                {/* Sessions Feed */}
                 {loading ? (
-                  <div style={{ textAlign: 'center', padding: 60, color: '#64748b' }}>Loading coaching sessions...</div>
-                ) : displayedSessions.length === 0 ? (
-                  <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#64748b' }}>
-                    <span style={{ fontSize: 32 }}>🎯</span>
-                    <p style={{ marginTop: 10, fontSize: 13 }}>No coaching check-ins logged yet.</p>
+                  <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#94a3b8', fontSize: 13 }}>
+                    ⏳ Loading coaching sessions…
+                  </div>
+                ) : paginatedSessions.length === 0 ? (
+                  <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#94a3b8' }}>
+                    <span style={{ fontSize: 34 }}>🎯</span>
+                    <p style={{ marginTop: 10, fontSize: 13.5, fontWeight: 600 }}>
+                      {hasActiveFilters ? 'No coaching sessions match your filters.' : 'No coaching check-ins logged yet.'}
+                    </p>
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    {displayedSessions.map((session) => {
-                      const overdueCard = isSessionOverdue(session)
-                      const dueTodayCard = isSessionDueToday(session)
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                    {paginatedSessions.map((s) => {
+                      const overdue = isSessionOverdue(s)
+                      const dueToday = isSessionDueToday(s)
+                      const expanded = isCardExpanded(s)
+
                       return (
-                      <div
-                        key={session.id}
-                        className="glass-card fade-in"
-                        style={{
-                          padding: '20px 24px',
-                          borderLeft: overdueCard ? '4px solid #ef4444' : dueTodayCard ? '4px solid #f59e0b' : '4px solid #b82105',
-                          background: overdueCard ? 'rgba(239,68,68,0.04)' : undefined,
-                          position: 'relative',
-                        }}
-                      >
-                        {isMaster && (
-                          <button
-                            onClick={() => handleDeleteSession(session.id)}
-                            style={{ position: 'absolute', top: 16, right: 18, background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: 13 }}
+                        <div
+                          key={s.id}
+                          className="glass-card fade-in"
+                          style={{
+                            padding: '16px 20px',
+                            borderLeft: overdue
+                              ? '4px solid #ef4444'
+                              : dueToday
+                                ? '4px solid #f59e0b'
+                                : s.follow_up_status === 'Completed'
+                                  ? '4px solid #10b981'
+                                  : '4px solid #b82105',
+                            background: overdue ? 'rgba(239,68,68,0.04)' : undefined,
+                          }}
+                        >
+                          {/* Scannable Header Row (click to expand/collapse) */}
+                          <div
+                            onClick={() => toggleCardExpanded(s)}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: 12,
+                              cursor: 'pointer',
+                              flexWrap: 'wrap',
+                            }}
                           >
-                            🗑️
-                          </button>
-                        )}
-
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 12 }}>
-                          <span style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{session.agent_name}</span>
-                          <span style={{ fontSize: 11, color: '#64748b' }}>·</span>
-                          <span style={{ fontSize: 12, color: '#94a3b8' }}>Coach: {session.coach_name}</span>
-                          <span style={{ fontSize: 11, color: '#64748b' }}>·</span>
-                          <span style={{ fontSize: 11, color: '#64748b' }}>Date: {session.session_date}</span>
-                          {getFollowUpStatusBadge(session)}
-                        </div>
-
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                          {session.focus_areas.split(',').map((area) => (
-                            <span key={area} style={{ fontSize: 10, fontWeight: 700, color: '#a78bfa', background: 'rgba(167,139,250,0.12)', padding: '2px 8px', borderRadius: 12 }}>
-                              {area.trim()}
-                            </span>
-                          ))}
-                        </div>
-
-                        {session.linked_evaluation_id && (
-                          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 6, padding: '6px 10px', fontSize: 11, color: '#cbd5e1', marginBottom: 12 }}>
-                            <span>📋 Linked Call Grade:</span>
-                            <span style={{ fontWeight: 800, color: '#b82105' }}>{session.linked_eval_score}%</span>
-                            <span style={{ color: '#64748b' }}>({session.linked_eval_date})</span>
-                            {session.linked_eval_call_id && <span style={{ color: '#94a3b8' }}>Call: {session.linked_eval_call_id}</span>}
-                          </div>
-                        )}
-
-                        {session.discussion_notes && (
-                          <div style={{ marginBottom: 14 }}>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>Discussion Summary</div>
-                            <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{session.discussion_notes}</div>
-                          </div>
-                        )}
-
-                        {session.follow_up_notes && (
-                          <div style={{ marginBottom: 14, padding: '10px 14px', background: 'rgba(16,185,129,0.06)', border: '1px solid rgba(16,185,129,0.2)', borderRadius: 8 }}>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#10b981', textTransform: 'uppercase', marginBottom: 4 }}>📌 Follow-up Outcome Notes</div>
-                            <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{session.follow_up_notes}</div>
-                          </div>
-                        )}
-
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16, borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 12 }}>
-                          <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#a78bfa', textTransform: 'uppercase', marginBottom: 6 }}>📝 Agent Commitments</div>
-                            {session.commitments_agent ? (
-                              <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                                {session.commitments_agent.split('\n').map((item, idx) => (
-                                  <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
-                                    <span style={{ color: '#a78bfa' }}>▪</span>
-                                    <span>{item}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <span style={{ fontSize: 11, color: '#64748b', fontStyle: 'italic' }}>No commitments logged</span>
-                            )}
-                          </div>
-
-                          <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#10b981', textTransform: 'uppercase', marginBottom: 6 }}>🤝 Coach Commitments</div>
-                            {session.commitments_coach ? (
-                              <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                                {session.commitments_coach.split('\n').map((item, idx) => (
-                                  <div key={idx} style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
-                                    <span style={{ color: '#10b981' }}>▪</span>
-                                    <span>{item}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : (
-                              <span style={{ fontSize: 11, color: '#64748b', fontStyle: 'italic' }}>No commitments logged</span>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Card Action Buttons */}
-                        {isMaster && (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.05)', marginTop: 14, paddingTop: 10 }}>
-                            <div style={{ fontSize: 11, color: '#64748b' }}>
-                              {session.last_edited_by && `Last edited by ${session.last_edited_by} (${session.updated_at?.slice(0, 10)})`}
-                            </div>
-                            <div style={{ display: 'flex', gap: 8 }}>
-                              {session.follow_up_date && session.follow_up_status !== 'Completed' && (
-                                <button
-                                  onClick={() => setCompletingFollowUpSession(session)}
-                                  style={{ background: 'rgba(16,185,129,0.15)', color: '#10b981', border: '1px solid rgba(16,185,129,0.3)', padding: '5px 12px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
-                                >
-                                  ✅ Complete Follow-up
-                                </button>
-                              )}
-                              <button
-                                onClick={() => setEditingSession(session)}
-                                style={{ background: 'rgba(255,255,255,0.06)', color: '#fff', border: '1px solid rgba(255,255,255,0.1)', padding: '5px 12px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flexWrap: 'wrap' }}>
+                              {/* Agent Avatar */}
+                              <div
+                                style={{
+                                  width: 34,
+                                  height: 34,
+                                  borderRadius: '50%',
+                                  background: (s.agent_lob || 'VA') === 'SSD'
+                                    ? 'linear-gradient(135deg, #0284c7, #2563eb)'
+                                    : 'linear-gradient(135deg, #b82105, #dc2626)',
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  fontSize: 13,
+                                  fontWeight: 800,
+                                  color: '#fff',
+                                  flexShrink: 0,
+                                }}
                               >
-                                ✏️ Edit Session
+                                {s.agent_name.charAt(0).toUpperCase()}
+                              </div>
+
+                              <div>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: 14.5, fontWeight: 800, color: '#fff' }}>{s.agent_name}</span>
+                                  {getLobBadge(s.agent_lob)}
+                                  {s.linked_eval_score != null && (
+                                    <span style={{ fontSize: 10.5, fontWeight: 700, padding: '2px 7px', borderRadius: 6, background: 'rgba(167,139,250,0.14)', color: '#c4b5fd', border: '1px solid rgba(167,139,250,0.3)' }}>
+                                      📋 QA {s.linked_eval_score}%
+                                    </span>
+                                  )}
+                                </div>
+                                <div style={{ fontSize: 11.5, color: '#94a3b8', marginTop: 2 }}>
+                                  Coach: <strong style={{ color: '#cbd5e1' }}>{s.coach_name}</strong> · Logged {s.session_date}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              {getFollowUpStatusBadge(s)}
+                              <button
+                                type="button"
+                                aria-label={expanded ? 'Collapse session' : 'Expand session'}
+                                style={{
+                                  background: 'rgba(255,255,255,0.05)',
+                                  border: '1px solid rgba(255,255,255,0.1)',
+                                  color: '#94a3b8',
+                                  borderRadius: 6,
+                                  padding: '3px 8px',
+                                  fontSize: 11,
+                                  cursor: 'pointer',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                {expanded ? '▲ Less' : '▼ Details'}
                               </button>
                             </div>
                           </div>
-                        )}
-                      </div>
+
+                          {/* Focus Area Chips (always visible for quick scan) */}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                            {s.focus_areas.split(',').map((area) => (
+                              <span
+                                key={area}
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 700,
+                                  color: '#cbd5e1',
+                                  background: 'rgba(255,255,255,0.06)',
+                                  border: '1px solid rgba(255,255,255,0.1)',
+                                  padding: '2px 9px',
+                                  borderRadius: 999,
+                                }}
+                              >
+                                {area.trim()}
+                              </span>
+                            ))}
+                          </div>
+
+                          {/* Compact 2-Line Preview when Collapsed */}
+                          {!expanded && s.discussion_notes && (
+                            <div
+                              style={{
+                                marginTop: 8,
+                                fontSize: 12,
+                                color: '#94a3b8',
+                                display: '-webkit-box',
+                                WebkitLineClamp: 2,
+                                WebkitBoxOrient: 'vertical',
+                                overflow: 'hidden',
+                                lineHeight: 1.45,
+                              }}
+                            >
+                              {s.discussion_notes}
+                            </div>
+                          )}
+
+                          {/* Expanded Full Details */}
+                          {expanded && (
+                            <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid rgba(255,255,255,0.06)' }}>
+                              {s.linked_evaluation_id && (
+                                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 6, padding: '6px 10px', fontSize: 11.5, color: '#cbd5e1', marginBottom: 12 }}>
+                                  <span>📋 Linked Call Grade:</span>
+                                  <strong style={{ color: '#f87171' }}>{s.linked_eval_score}%</strong>
+                                  <span style={{ color: '#64748b' }}>({s.linked_eval_date})</span>
+                                  {s.linked_eval_call_id && <span style={{ color: '#94a3b8' }}>Call: {s.linked_eval_call_id}</span>}
+                                </div>
+                              )}
+
+                              {s.discussion_notes && (
+                                <div style={{ marginBottom: 14 }}>
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>
+                                    Discussion Summary
+                                  </div>
+                                  <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
+                                    {s.discussion_notes}
+                                  </div>
+                                </div>
+                              )}
+
+                              {s.follow_up_notes && (
+                                <div style={{ marginBottom: 14, padding: '10px 14px', background: 'rgba(16,185,129,0.07)', border: '1px solid rgba(16,185,129,0.22)', borderRadius: 8 }}>
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#34d399', textTransform: 'uppercase', marginBottom: 4 }}>
+                                    📌 Follow-Up Outcome Notes
+                                  </div>
+                                  <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                                    {s.follow_up_notes}
+                                  </div>
+                                </div>
+                              )}
+
+                              <div className="responsive-grid-2" style={{ gap: 14, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+                                <div style={{ padding: 12, borderRadius: 8, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#c4b5fd', textTransform: 'uppercase', marginBottom: 6 }}>
+                                    📝 Specialist Commitments
+                                  </div>
+                                  {s.commitments_agent ? (
+                                    <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
+                                      {s.commitments_agent.split('\n').filter(Boolean).map((item, idx) => (
+                                        <div key={idx} style={{ display: 'flex', gap: 7, marginBottom: 4 }}>
+                                          <span style={{ color: '#a78bfa' }}>▪</span>
+                                          <span>{item}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span style={{ fontSize: 11.5, color: '#64748b', fontStyle: 'italic' }}>No commitments logged</span>
+                                  )}
+                                </div>
+
+                                <div style={{ padding: 12, borderRadius: 8, background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)' }}>
+                                  <div style={{ fontSize: 11, fontWeight: 700, color: '#34d399', textTransform: 'uppercase', marginBottom: 6 }}>
+                                    🤝 Coach Commitments
+                                  </div>
+                                  {s.commitments_coach ? (
+                                    <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5 }}>
+                                      {s.commitments_coach.split('\n').filter(Boolean).map((item, idx) => (
+                                        <div key={idx} style={{ display: 'flex', gap: 7, marginBottom: 4 }}>
+                                          <span style={{ color: '#10b981' }}>▪</span>
+                                          <span>{item}</span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    <span style={{ fontSize: 11.5, color: '#64748b', fontStyle: 'italic' }}>No commitments logged</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Action Footer */}
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 14, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.05)', flexWrap: 'wrap', gap: 8 }}>
+                                <div style={{ fontSize: 11, color: '#64748b' }}>
+                                  {s.last_edited_by && `Last edited by ${s.last_edited_by} (${s.updated_at?.slice(0, 10)})`}
+                                </div>
+
+                                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopySummary(s)}
+                                    style={{ background: 'rgba(255,255,255,0.05)', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.1)', padding: '5px 10px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                                  >
+                                    📋 Copy Summary
+                                  </button>
+
+                                  {isMaster && s.follow_up_date && s.follow_up_status !== 'Completed' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setCompletingFollowUpSession(s)}
+                                      style={{ background: 'rgba(16,185,129,0.15)', color: '#34d399', border: '1px solid rgba(16,185,129,0.35)', padding: '5px 12px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                                    >
+                                      ✅ Complete Follow-up
+                                    </button>
+                                  )}
+
+                                  {isMaster && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingSession(s)}
+                                        style={{ background: 'rgba(255,255,255,0.06)', color: '#fff', border: '1px solid rgba(255,255,255,0.12)', padding: '5px 11px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                                      >
+                                        ✏️ Edit
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteSession(s.id)}
+                                        style={{ background: 'rgba(239,68,68,0.1)', color: '#f87171', border: '1px solid rgba(239,68,68,0.25)', padding: '5px 9px', borderRadius: 6, fontSize: 11, fontWeight: 700, cursor: 'pointer' }}
+                                      >
+                                        🗑️
+                                      </button>
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       )
                     })}
+
+                    {/* Pagination */}
+                    {totalPages > 1 && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, padding: '10px 4px', fontSize: 12, color: 'var(--text-secondary)' }}>
+                        <span>
+                          Showing <strong>{(currentPage - 1) * PAGE_SIZE + 1}–{Math.min(currentPage * PAGE_SIZE, filteredSessions.length)}</strong> of <strong>{filteredSessions.length}</strong> sessions
+                        </span>
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: 11.5, opacity: currentPage === 1 ? 0.4 : 1 }}
+                            disabled={currentPage === 1}
+                            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          >
+                            ◀ Prev
+                          </button>
+                          <span>Page <strong>{currentPage}</strong> / {totalPages}</span>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '4px 10px', fontSize: 11.5, opacity: currentPage === totalPages ? 0.4 : 1 }}
+                            disabled={currentPage === totalPages}
+                            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                          >
+                            Next ▶
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
 
-              {/* Right Side: Calendar & Alerts */}
-              <div>
-                <div className="glass-card fade-in" style={{ padding: '20px 16px', marginBottom: 16 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                    <button onClick={handlePrevMonth} style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 16, cursor: 'pointer', padding: '0 4px' }}>◀</button>
-                    <div style={{ fontSize: 13, fontWeight: 800, color: '#fff' }}>{MONTH_NAMES[month]} {year}</div>
-                    <button onClick={handleNextMonth} style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 16, cursor: 'pointer', padding: '0 4px' }}>▶</button>
+              {/* RIGHT SIDEBAR: Interactive Calendar + Fixed Open Follow-Ups */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {/* Mini Calendar */}
+                <div className="glass-card fade-in" style={{ padding: '18px 16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarDate(new Date(year, month - 1, 1))}
+                      style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, color: '#cbd5e1', fontSize: 13, cursor: 'pointer', padding: '3px 8px' }}
+                    >
+                      ◀
+                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 13, fontWeight: 800, color: '#fff' }}>{MONTH_NAMES[month]} {year}</span>
+                      <button
+                        type="button"
+                        onClick={() => setCalendarDate(new Date())}
+                        style={{ background: 'none', border: 'none', color: '#60a5fa', fontSize: 10.5, fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        Today
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setCalendarDate(new Date(year, month + 1, 1))}
+                      style={{ background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 6, color: '#cbd5e1', fontSize: 13, cursor: 'pointer', padding: '3px 8px' }}
+                    >
+                      ▶
+                    </button>
                   </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, textAlign: 'center', marginBottom: 8 }}>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4, textAlign: 'center', marginBottom: 6 }}>
                     {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((d) => (
-                      <span key={d} style={{ fontSize: 10, fontWeight: 600, color: '#64748b' }}>{d}</span>
+                      <span key={d} style={{ fontSize: 10, fontWeight: 700, color: '#64748b' }}>{d}</span>
                     ))}
                   </div>
+
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: 4 }}>
-                    {Array.from({ length: startDay }).map((_, idx) => {
-                      const dayVal = prevMonthTotalDays - startDay + idx + 1
-                      return (
-                        <div key={`prev-${idx}`} style={{ height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: 'rgba(255,255,255,0.08)', cursor: 'default' }}>{dayVal}</div>
-                      )
-                    })}
+                    {Array.from({ length: startDay }).map((_, idx) => (
+                      <div key={`prev-${idx}`} style={{ height: 34, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, color: 'rgba(255,255,255,0.12)' }}>
+                        {prevMonthTotalDays - startDay + idx + 1}
+                      </div>
+                    ))}
                     {Array.from({ length: totalDays }).map((_, idx) => {
                       const dayVal = idx + 1
                       const cellDateString = getCellDateString(dayVal)
+                      const isTodayCell = cellDateString === todayIso
                       const dayFollowUps = followUpSessionsMap[cellDateString] || []
-                      const hasFollowUp = dayFollowUps.length > 0
+                      const hasOpenFollowUp = dayFollowUps.some((s) => s.follow_up_status !== 'Completed')
+                      const hasAnyFollowUp = dayFollowUps.length > 0
                       const dayPendingRequests = pendingRequestsMap[cellDateString] || []
                       const hasPendingRequest = dayPendingRequests.length > 0
-                      const isClickable = hasFollowUp || hasPendingRequest
+                      const isClickable = hasAnyFollowUp || hasPendingRequest
                       const isSelected = selectedCalendarDate === cellDateString
+
                       return (
                         <div
                           key={`curr-${dayVal}`}
                           onClick={() => isClickable && setSelectedCalendarDate(isSelected ? null : cellDateString)}
+                          title={
+                            isClickable
+                              ? `${dayFollowUps.length} follow-up(s), ${dayPendingRequests.length} request(s)`
+                              : undefined
+                          }
                           style={{
-                            height: 34, position: 'relative', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontSize: 11,
-                            fontWeight: isClickable ? 700 : 500, color: isSelected ? '#fff' : hasFollowUp ? '#b82105' : hasPendingRequest ? '#f59e0b' : '#cbd5e1',
-                            background: isSelected ? 'rgba(184, 33, 5, 0.25)' : hasFollowUp ? 'rgba(184, 33, 5, 0.08)' : hasPendingRequest ? 'rgba(245,158,11,0.05)' : 'transparent',
-                            border: isSelected ? '1px solid #b82105' : hasPendingRequest ? '1px solid rgba(245,158,11,0.3)' : hasFollowUp ? '1px solid rgba(184, 33, 5, 0.2)' : '1px solid transparent',
-                            borderRadius: 6, cursor: isClickable ? 'pointer' : 'default', transition: 'background 0.2s, border 0.2s'
+                            height: 34,
+                            position: 'relative',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            fontSize: 11.5,
+                            fontWeight: isTodayCell || isClickable ? 800 : 500,
+                            color: isSelected ? '#fff' : isTodayCell ? '#fff' : hasOpenFollowUp ? '#fca5a5' : hasPendingRequest ? '#fbbf24' : '#cbd5e1',
+                            background: isSelected
+                              ? 'rgba(184, 33, 5, 0.35)'
+                              : hasOpenFollowUp
+                                ? 'rgba(184, 33, 5, 0.12)'
+                                : hasPendingRequest
+                                  ? 'rgba(245,158,11,0.08)'
+                                  : 'transparent',
+                            border: isSelected
+                              ? '1.5px solid #ef4444'
+                              : isTodayCell
+                                ? '1.5px solid rgba(255,255,255,0.65)'
+                                : hasPendingRequest
+                                  ? '1px solid rgba(245,158,11,0.35)'
+                                  : hasAnyFollowUp
+                                    ? '1px solid rgba(184,33,5,0.28)'
+                                    : '1px solid transparent',
+                            borderRadius: 7,
+                            cursor: isClickable ? 'pointer' : 'default',
                           }}
-                          onMouseOver={(e) => isClickable && !isSelected && (e.currentTarget.style.background = 'rgba(184, 33, 5, 0.15)')}
-                          onMouseOut={(e) => isClickable && !isSelected && (e.currentTarget.style.background = hasFollowUp ? 'rgba(184, 33, 5, 0.08)' : hasPendingRequest ? 'rgba(245,158,11,0.05)' : 'transparent')}
                         >
                           <span>{dayVal}</span>
-                          {hasFollowUp && (
-                            <span style={{ position: 'absolute', bottom: 4, width: 4, height: 4, borderRadius: '50%', background: '#b82105', boxShadow: '0 0 6px #b82105' }} />
+                          {hasAnyFollowUp && (
+                            <span
+                              style={{
+                                position: 'absolute',
+                                bottom: 3,
+                                width: 4.5,
+                                height: 4.5,
+                                borderRadius: '50%',
+                                background: hasOpenFollowUp ? '#ef4444' : '#10b981',
+                              }}
+                            />
                           )}
                           {hasPendingRequest && (
-                            <span style={{ position: 'absolute', top: 4, right: 4, width: 4, height: 4, borderRadius: '50%', background: '#f59e0b', boxShadow: '0 0 6px #f59e0b' }} title={`${dayPendingRequests.length} pending request(s)`} />
+                            <span
+                              style={{
+                                position: 'absolute',
+                                top: 3,
+                                right: 3,
+                                width: 4.5,
+                                height: 4.5,
+                                borderRadius: '50%',
+                                background: '#f59e0b',
+                              }}
+                            />
                           )}
                         </div>
                       )
                     })}
                   </div>
+
+                  {/* Calendar Legend */}
+                  <div style={{ display: 'flex', gap: 12, justifyContent: 'center', marginTop: 12, paddingTop: 10, borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: 10.5, color: '#94a3b8' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} /> Open Follow-up
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f59e0b' }} /> Request
+                    </span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981' }} /> Done
+                    </span>
+                  </div>
                 </div>
 
-                <div className="glass-card fade-in" style={{ padding: '20px 18px' }}>
-                  <h3 style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-secondary)', marginBottom: 12 }}>⏰ Upcoming Reviews</h3>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {sessions
-                      .filter((s) => s.follow_up_date)
-                      .sort((a, b) => new Date(a.follow_up_date!).getTime() - new Date(b.follow_up_date!).getTime())
-                      .slice(0, 5)
-                      .map((s) => (
-                        <div key={s.id} style={{ padding: '10px 12px', background: 'rgba(255,255,255,0.02)', border: '1px solid rgba(255,255,255,0.05)', borderRadius: 8 }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                            <span style={{ fontSize: 12, fontWeight: 700 }}>{s.agent_name}</span>
-                            <span style={{ fontSize: 11, color: '#64748b' }}>{s.follow_up_date}</span>
-                          </div>
-                          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginBottom: 6 }}>Coach: {s.coach_name}</div>
-                          {getFollowUpStatusBadge(s)}
+                {/* FIXED & INTERACTIVE Open Follow-Ups Widget */}
+                <div className="glass-card fade-in" style={{ padding: '18px 16px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <h3 style={{ fontSize: 13, fontWeight: 800, color: '#e2e8f0', margin: 0 }}>
+                      ⏰ Open Follow-Ups ({openFollowUpsCount})
+                    </h3>
+                    {openFollowUpsCount > 0 && (
+                      <span style={{ fontSize: 10.5, color: '#64748b' }}>
+                        {isMaster ? 'Click to complete' : 'Click to view'}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    {openUpcomingFollowUps.map((s) => (
+                      <div
+                        key={s.id}
+                        onClick={() => {
+                          if (isMaster) {
+                            setCompletingFollowUpSession(s)
+                          } else {
+                            setSelectedCalendarDate(s.follow_up_date)
+                          }
+                        }}
+                        style={{
+                          padding: '10px 12px',
+                          background: isSessionOverdue(s) ? 'rgba(239,68,68,0.07)' : 'rgba(255,255,255,0.025)',
+                          border: `1px solid ${isSessionOverdue(s) ? 'rgba(239,68,68,0.3)' : 'rgba(255,255,255,0.06)'}`,
+                          borderRadius: 9,
+                          cursor: 'pointer',
+                          transition: 'background 0.15s',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#fff' }}>{s.agent_name}</span>
+                          {getLobBadge(s.agent_lob)}
                         </div>
-                      ))}
-                    {sessions.filter((s) => s.follow_up_date).length === 0 && (
-                      <span style={{ fontSize: 11, color: '#64748b', fontStyle: 'italic' }}>No reviews scheduled.</span>
+                        <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>
+                          Coach: {s.coach_name}
+                        </div>
+                        {getFollowUpStatusBadge(s)}
+                      </div>
+                    ))}
+                    {openUpcomingFollowUps.length === 0 && (
+                      <div style={{ textAlign: 'center', padding: '16px 8px', fontSize: 12, color: '#34d399', background: 'rgba(16,185,129,0.06)', borderRadius: 8, border: '1px solid rgba(16,185,129,0.2)' }}>
+                        🎉 All coaching follow-ups are up to date!
+                      </div>
                     )}
                   </div>
                 </div>
@@ -1197,382 +1417,202 @@ export default function CoachingPage() {
         )}
 
         {/* ═══════════════════════════════════════════════ */}
-        {/* 💡 VIEW 2: PIP PLANS PIPELINE                   */}
+        {/* VIEW 2: PIP PLANS PIPELINE                      */}
         {/* ═══════════════════════════════════════════════ */}
         {hubTab === 'pip' && (
-          <>
-            {/* Initiate PIP Form */}
-            {showPipForm && isMaster && (
-              <div className="glass-card fade-in" style={{ padding: '24px 28px', marginBottom: 24, borderColor: 'rgba(236,72,153,0.25)' }}>
-                <h3 style={{ fontSize: 15, fontWeight: 800, marginBottom: 16, color: '#e2e8f0' }}>Initiate Performance Improvement Plan (PIP)</h3>
-                {pipFormError && (
-                  <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 16, color: '#ef4444', fontSize: 12, fontWeight: 600 }}>
-                    ❌ {pipFormError}
-                  </div>
-                )}
-                <form onSubmit={handlePipSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 20 }}>
-                  
-                  {/* Left panel inputs */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Select Agent</label>
-                      <select
-                        value={selectedPipAgent}
-                        onChange={(e) => setSelectedPipAgent(e.target.value)}
-                        style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none' }}
-                      >
-                        <option value="">Select agent…</option>
-                        {agents.map((a) => (
-                          <option key={a.id} value={a.name}>{a.name}</option>
-                        ))}
-                      </select>
-                    </div>
-
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                      <div>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Start Date</label>
-                        <input
-                          type="date"
-                          value={pipStartDate}
-                          onChange={(e) => setPipStartDate(e.target.value)}
-                          style={{ width: '100%', padding: '9px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none' }}
-                        />
-                      </div>
-                      <div>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>End Date</label>
-                        <input
-                          type="date"
-                          value={pipEndDate}
-                          onChange={(e) => setPipEndDate(e.target.value)}
-                          style={{ width: '100%', padding: '9px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none' }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Timeline Presets */}
-                    <div>
-                      <label style={{ fontSize: 10, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: 6 }}>Timeline Presets</label>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        {[
-                          { days: 30, label: '30 Days' },
-                          { days: 45, label: '45 Days' },
-                          { days: 60, label: '60 Days' },
-                        ].map((preset) => (
-                          <button
-                            key={preset.days}
-                            type="button"
-                            onClick={() => setPipPreset(preset.days)}
-                            style={{
-                              flex: 1, padding: '6px 12px', borderRadius: 6, fontSize: 11, fontWeight: 600,
-                              background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
-                              color: '#cbd5e1', cursor: 'pointer', transition: 'all 0.2s'
-                            }}
-                            onMouseOver={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.1)')}
-                            onMouseOut={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.06)')}
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8' }}>Target QA Score</label>
-                        <span style={{ fontSize: 12, fontWeight: 700, color: '#ec4899' }}>{pipTargetScore}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min="50"
-                        max="95"
-                        value={pipTargetScore}
-                        onChange={(e) => setPipTargetScore(Number(e.target.value))}
-                        style={{ width: '100%', accentColor: '#ec4899' }}
-                      />
-                    </div>
-                  </div>
-
-                  {/* Right panel inputs */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                      <div>
-                        <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Check-in Frequency</label>
-                        <select
-                          value={pipFrequency}
-                          onChange={(e) => setPipFrequency(e.target.value)}
-                          style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none' }}
-                        >
-                          <option value="Weekly">Weekly</option>
-                          <option value="Bi-weekly">Bi-weekly</option>
-                          <option value="Monthly">Monthly</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* PDF Uploader */}
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Upload Signed PIP Document (PDF)</label>
-                      <div
-                        onDragOver={(e) => { e.preventDefault(); setPipDragging(true); }}
-                        onDragLeave={() => setPipDragging(false)}
-                        onDrop={(e) => {
-                          e.preventDefault();
-                          setPipDragging(false);
-                          const f = e.dataTransfer.files[0];
-                          if (f) handlePdfUpload(f);
-                        }}
-                        onClick={() => document.getElementById('pip-file-input')?.click()}
-                        style={{
-                          border: '2px dashed rgba(255,255,255,0.15)',
-                          borderRadius: 8,
-                          padding: '16px 20px',
-                          textAlign: 'center',
-                          cursor: 'pointer',
-                          background: pipDragging ? 'rgba(236,72,153,0.05)' : 'rgba(0,0,0,0.15)',
-                          borderColor: pipDragging ? '#ec4899' : pipFilePath ? '#10b981' : 'rgba(255,255,255,0.15)',
-                          transition: 'all 0.2s',
-                        }}
-                      >
-                        <input
-                          id="pip-file-input"
-                          type="file"
-                          accept=".pdf"
-                          style={{ display: 'none' }}
-                          onChange={(e) => e.target.files?.[0] && handlePdfUpload(e.target.files[0])}
-                        />
-                        <div style={{ fontSize: 24, marginBottom: 4 }}>{pipFilePath ? '✅' : '📄'}</div>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: pipFilePath ? '#10b981' : '#cbd5e1' }}>
-                          {pipFileUploading ? 'Uploading PDF...' : pipFilePath ? `${pipFile?.name || 'document.pdf'} uploaded!` : 'Drag & drop signed PDF here or click to browse'}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>PIP Notes & Strategy</label>
-                      <textarea
-                        value={pipNotes}
-                        onChange={(e) => setPipNotes(e.target.value)}
-                        placeholder="Detail performance goals, specific targets, check-in schedules, commitments..."
-                        rows={3}
-                        style={{ width: '100%', padding: '10px 12px', background: 'rgba(0,0,0,0.3)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 6, color: '#fff', fontSize: 13, outline: 'none', resize: 'vertical' }}
-                      />
-                    </div>
-
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        onClick={() => setShowPipForm(false)}
-                        style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={pipSubmitting || pipFileUploading}
-                        style={{
-                          background: 'linear-gradient(135deg, #ec4899, #db2777)',
-                          color: '#fff',
-                          border: 'none',
-                          padding: '8px 20px',
-                          borderRadius: 6,
-                          fontSize: 12,
-                          fontWeight: 700,
-                          cursor: 'pointer',
-                          opacity: (pipSubmitting || pipFileUploading) ? 0.6 : 1,
-                        }}
-                      >
-                        {pipSubmitting ? 'Initiating...' : ' Initiate PIP'}
-                      </button>
-                    </div>
-                  </div>
-
-                </form>
+          <div className="fade-in">
+            {/* PIP Status Filter Pills */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {([
+                  { id: 'ALL', label: `All PIPs (${pipPlans.length})` },
+                  { id: 'Active', label: `Active (${activePipsCount})` },
+                  { id: 'Successful', label: `Successful (${pipPlans.filter((p) => p.status.includes('Successful')).length})` },
+                  { id: 'Unsuccessful', label: `Unsuccessful (${pipPlans.filter((p) => p.status.includes('Unsuccessful')).length})` },
+                ] as const).map((pill) => (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    onClick={() => setPipStatusFilter(pill.id)}
+                    style={{
+                      padding: '6px 13px',
+                      borderRadius: 999,
+                      fontSize: 12,
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: pipStatusFilter === pill.id ? 'rgba(236,72,153,0.2)' : 'rgba(255,255,255,0.04)',
+                      color: pipStatusFilter === pill.id ? '#f472b6' : '#94a3b8',
+                      border: pipStatusFilter === pill.id ? '1px solid rgba(236,72,153,0.45)' : '1px solid rgba(255,255,255,0.08)',
+                    }}
+                  >
+                    {pill.label}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
 
-            {/* PIP Plans List */}
             {pipLoading ? (
-              <div style={{ textAlign: 'center', padding: 60, color: '#64748b' }}>Loading PIP plans...</div>
-            ) : pipPlans.length === 0 ? (
-              <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#64748b' }}>
-                <span style={{ fontSize: 32 }}>📈</span>
-                <p style={{ marginTop: 10, fontSize: 13 }}>No active or past PIP plans recorded.</p>
+              <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#94a3b8' }}>⏳ Loading PIP plans…</div>
+            ) : filteredPipPlans.length === 0 ? (
+              <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#94a3b8' }}>
+                <span style={{ fontSize: 34 }}>📈</span>
+                <p style={{ marginTop: 10, fontSize: 13.5 }}>No PIP plans found for this filter.</p>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-                {pipPlans.map((plan) => {
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                {filteredPipPlans.map((plan) => {
                   const timeStats = getPipTimeStats(plan.start_date, plan.end_date)
-                  const isCurrentTargetMet = plan.current_avg_score != null && plan.current_avg_score >= plan.target_score
-                  const elapsedPercent = timeStats.pct
+                  const isTargetMet = plan.current_avg_score != null && plan.current_avg_score >= plan.target_score
+                  const scorePctOfTarget =
+                    plan.current_avg_score != null && plan.target_score > 0
+                      ? Math.min(100, Math.round((plan.current_avg_score / plan.target_score) * 100))
+                      : 0
+                  const statusAccent =
+                    plan.status === 'Active' ? '#f59e0b' : plan.status.includes('Successful') ? '#10b981' : '#ef4444'
 
                   return (
                     <div
                       key={plan.id}
                       className="glass-card fade-in"
                       style={{
-                        padding: '24px 28px',
-                        borderLeft: `4px solid ${plan.status === 'Active' ? '#f59e0b' : plan.status.includes('Successful') ? '#10b981' : '#ef4444'}`,
+                        padding: '22px 26px',
+                        borderLeft: `4px solid ${statusAccent}`,
                         position: 'relative',
                       }}
                     >
-                      {/* Delete button */}
                       {isMaster && (
                         <button
+                          type="button"
                           onClick={() => handleDeletePip(plan.id)}
-                          style={{ position: 'absolute', top: 16, right: 18, background: 'transparent', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: 13 }}
+                          title="Delete PIP"
+                          style={{ position: 'absolute', top: 16, right: 18, background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 14 }}
                         >
                           🗑️
                         </button>
                       )}
 
-                      {/* Header metadata */}
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'center', marginBottom: 16 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 16, paddingRight: 28 }}>
                         <span style={{ fontSize: 16, fontWeight: 800, color: '#fff' }}>{plan.agent_name}</span>
-                        <span style={{
-                          fontSize: 10, fontWeight: 700,
-                          color: plan.status === 'Active' ? '#f59e0b' : plan.status.includes('Successful') ? '#10b981' : '#ef4444',
-                          background: `${plan.status === 'Active' ? '#f59e0b' : plan.status.includes('Successful') ? '#10b981' : '#ef4444'}15`,
-                          padding: '2px 8px', borderRadius: 4
-                        }}>
+                        {getLobBadge(plan.agent_lob)}
+                        <span style={{ fontSize: 10.5, fontWeight: 700, color: statusAccent, background: `${statusAccent}1a`, border: `1px solid ${statusAccent}44`, padding: '2px 9px', borderRadius: 6 }}>
                           {plan.status}
                         </span>
-                        <span style={{ fontSize: 12, color: '#64748b' }}>·</span>
-                        <span style={{ fontSize: 11, color: '#94a3b8' }}>Initiated by {plan.creator_name}</span>
-                        <span style={{ fontSize: 12, color: '#64748b' }}>·</span>
-                        <span style={{ fontSize: 11, color: '#64748b' }}>Timeline: {plan.start_date} to {plan.end_date}</span>
-                        <span style={{ fontSize: 12, color: '#64748b' }}>·</span>
-                        <span style={{ fontSize: 11, color: '#64748b' }}>Frequency: {plan.check_in_frequency || 'Weekly'}</span>
+                        <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                          Initiated by <strong>{plan.creator_name}</strong> · {plan.start_date} → {plan.end_date} · {plan.check_in_frequency || 'Weekly'}
+                        </span>
                       </div>
 
-                      {/* Grid Progress Visualizers */}
-                      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 28, marginBottom: 20 }}>
-                        {/* Progress metric bars */}
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 24 }}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                          
-                          {/* Time progress bar */}
+                          {/* Time Elapsed Progress Bar */}
                           <div>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>
-                              <span>PIP Time Duration</span>
-                              <span style={{ fontWeight: 700 }}>Day {timeStats.elapsed} of {timeStats.total} ({elapsedPercent}% Elapsed)</span>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: '#94a3b8', marginBottom: 5 }}>
+                              <span>PIP Timeline Progress</span>
+                              <strong style={{ color: '#e2e8f0' }}>Day {timeStats.elapsed} of {timeStats.total} ({timeStats.pct}%)</strong>
                             </div>
-                            <div style={{ height: 8, background: 'rgba(255,255,255,0.06)', borderRadius: 4, overflow: 'hidden' }}>
-                              <div style={{
-                                height: '100%', width: `${elapsedPercent}%`,
-                                background: `linear-gradient(90deg, ${plan.status === 'Active' ? '#f59e0b' : plan.status.includes('Successful') ? '#10b981' : '#ef4444'}, #b82105)`,
-                                borderRadius: 4
-                              }} />
+                            <div style={{ height: 8, background: 'rgba(255,255,255,0.06)', borderRadius: 999, overflow: 'hidden' }}>
+                              <div style={{ height: '100%', width: `${timeStats.pct}%`, background: statusAccent, borderRadius: 999 }} />
                             </div>
                           </div>
 
-                          {/* Notes */}
+                          {/* Target QA Score Attainment Bar */}
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, color: '#94a3b8', marginBottom: 5 }}>
+                              <span>QA Target Attainment</span>
+                              <strong style={{ color: plan.current_avg_score == null ? '#64748b' : isTargetMet ? '#34d399' : '#fbbf24' }}>
+                                {plan.current_avg_score != null
+                                  ? `${plan.current_avg_score}% / ${plan.target_score}% Target (${isTargetMet ? 'Target Met!' : `${(plan.target_score - plan.current_avg_score).toFixed(1)} pts to goal`})`
+                                  : `No evals yet (Target: ${plan.target_score}%)`}
+                              </strong>
+                            </div>
+                            <div style={{ height: 8, background: 'rgba(255,255,255,0.06)', borderRadius: 999, overflow: 'hidden' }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${scorePctOfTarget}%`,
+                                  background: isTargetMet ? '#10b981' : scorePctOfTarget >= 85 ? '#f59e0b' : '#ef4444',
+                                  borderRadius: 999,
+                                  transition: 'width 0.3s ease',
+                                }}
+                              />
+                            </div>
+                          </div>
+
                           {plan.notes && (
                             <div>
                               <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>Plan Objectives</div>
-                              <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{plan.notes}</div>
+                              <div style={{ fontSize: 12.5, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{plan.notes}</div>
                             </div>
                           )}
 
-                          {/* PDF attachment button */}
                           {plan.attachment_path && (
-                            <div style={{ marginTop: 6 }}>
+                            <div>
                               <a
                                 href={plan.attachment_path}
                                 target="_blank"
                                 rel="noreferrer"
-                                style={{
-                                  display: 'inline-flex', alignItems: 'center', gap: 8,
-                                  background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
-                                  borderRadius: 6, padding: '8px 14px', fontSize: 12, color: '#fff',
-                                  fontWeight: 700, textDecoration: 'none', transition: 'background 0.2s'
-                                }}
-                                onMouseOver={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.12)')}
-                                onMouseOut={(e) => (e.currentTarget.style.background = 'rgba(255,255,255,0.06)')}
+                                className="btn-secondary"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 8, padding: '7px 14px', fontSize: 12, textDecoration: 'none' }}
                               >
                                 📄 Open Signed PIP Document (PDF)
                               </a>
                             </div>
                           )}
-
                         </div>
 
-                        {/* Current vs Target Gauge panel */}
+                        {/* Right Column: Evaluations During PIP */}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                          <div style={{
-                            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                            background: 'rgba(0,0,0,0.15)', border: '1px solid rgba(255,255,255,0.05)',
-                            borderRadius: 12, padding: '14px 20px'
-                          }}>
-                            <div>
-                              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>Target average QA</div>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                            <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 10, padding: '12px 14px' }}>
+                              <div style={{ fontSize: 11, color: '#94a3b8' }}>Target QA</div>
                               <div style={{ fontSize: 22, fontWeight: 800, color: '#fff' }}>{plan.target_score}%</div>
                             </div>
-                            <div style={{ width: 1, height: 32, background: 'rgba(255,255,255,0.1)' }} />
-                            <div>
-                              <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 2 }}>Current PIP average</div>
-                              <div style={{ fontSize: 22, fontWeight: 800, color: plan.current_avg_score != null ? (isCurrentTargetMet ? '#10b981' : '#ef4444') : '#64748b' }}>
+                            <div style={{ background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 10, padding: '12px 14px' }}>
+                              <div style={{ fontSize: 11, color: '#94a3b8' }}>Current PIP Avg</div>
+                              <div style={{ fontSize: 22, fontWeight: 800, color: plan.current_avg_score != null ? (isTargetMet ? '#34d399' : '#f87171') : '#64748b' }}>
                                 {plan.current_avg_score != null ? `${plan.current_avg_score}%` : 'N/A'}
                               </div>
                             </div>
                           </div>
 
-                          {/* Metric status text */}
-                          {plan.current_avg_score != null && (
-                            <div style={{
-                              fontSize: 12, fontWeight: 600, display: 'flex', gap: 6, alignItems: 'center',
-                              color: isCurrentTargetMet ? '#10b981' : '#f59e0b'
-                            }}>
-                              <span>{isCurrentTargetMet ? '✅ Matching target score requirement!' : '⚠️ Below target requirement. Focus coaching needed.'}</span>
-                            </div>
-                          )}
-
-                          {/* Evaluation log during PIP */}
                           <div>
-                            <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>Evaluations during PIP period</div>
+                            <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 6 }}>
+                              Evaluations During PIP ({plan.evaluations?.length || 0})
+                            </div>
                             {plan.evaluations && plan.evaluations.length > 0 ? (
-                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 120, overflowY: 'auto' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 135, overflowY: 'auto' }}>
                                 {plan.evaluations.map((ev) => (
-                                  <div key={ev.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(255,255,255,0.02)', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.04)' }}>
-                                    <div style={{ display: 'flex', gap: 10, fontSize: 11 }}>
-                                      <span style={{ fontWeight: 700, color: ev.overall_score >= plan.target_score ? '#10b981' : '#ef4444' }}>{ev.overall_score}%</span>
+                                  <div key={ev.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(255,255,255,0.025)', padding: '6px 10px', borderRadius: 6, border: '1px solid rgba(255,255,255,0.05)' }}>
+                                    <div style={{ display: 'flex', gap: 10, fontSize: 11.5 }}>
+                                      <strong style={{ color: ev.overall_score >= plan.target_score ? '#34d399' : '#f87171' }}>{ev.overall_score}%</strong>
                                       <span style={{ color: '#94a3b8' }}>{ev.eval_date}</span>
                                     </div>
-                                    <span style={{ fontSize: 10, color: '#64748b' }}>{ev.call_id || 'No Call ID'}</span>
+                                    <span style={{ fontSize: 10.5, color: '#64748b', fontFamily: 'monospace' }}>{ev.call_id || 'No Call ID'}</span>
                                   </div>
                                 ))}
                               </div>
                             ) : (
-                              <span style={{ fontSize: 11, color: '#64748b', fontStyle: 'italic' }}>No call grades recorded within dates.</span>
+                              <span style={{ fontSize: 11.5, color: '#64748b', fontStyle: 'italic' }}>No QA evaluations recorded within this PIP date range.</span>
                             )}
                           </div>
-
                         </div>
                       </div>
 
-                      {/* Coach Action Bar */}
                       {isMaster && plan.status === 'Active' && (
-                        <div style={{
-                          display: 'flex', gap: 10, justifyContent: 'flex-end',
-                          borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 14, marginTop: 14
-                        }}>
+                        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 14, marginTop: 16, flexWrap: 'wrap' }}>
                           <button
+                            type="button"
                             onClick={() => handleUpdatePipStatus(plan.id, 'Completed - Successful')}
-                            style={{
-                              background: 'linear-gradient(135deg, #10b981, #059669)',
-                              color: '#fff', border: 'none', padding: '6px 14px', borderRadius: 6,
-                              fontSize: 11, fontWeight: 700, cursor: 'pointer'
-                            }}
+                            style={{ background: '#059669', color: '#fff', border: 'none', padding: '7px 14px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
                           >
-                            Mark Successful Completion
+                            ✅ Mark Successful Completion
                           </button>
                           <button
+                            type="button"
                             onClick={() => handleUpdatePipStatus(plan.id, 'Completed - Unsuccessful')}
-                            style={{
-                              background: 'linear-gradient(135deg, #ef4444, #dc2626)',
-                              color: '#fff', border: 'none', padding: '6px 14px', borderRadius: 6,
-                              fontSize: 11, fontWeight: 700, cursor: 'pointer'
-                            }}
+                            style={{ background: '#dc2626', color: '#fff', border: 'none', padding: '7px 14px', borderRadius: 7, fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
                           >
-                            Mark Unsuccessful
+                            ❌ Mark Unsuccessful
                           </button>
                         </div>
                       )}
@@ -1581,249 +1621,189 @@ export default function CoachingPage() {
                 })}
               </div>
             )}
-          </>
+          </div>
         )}
 
         {/* ═══════════════════════════════════════════════ */}
-        {/* 💡 VIEW 3: FEEDBACK REQUESTS                     */}
+        {/* VIEW 3: FEEDBACK REQUESTS (COACH + SPECIALIST)  */}
         {/* ═══════════════════════════════════════════════ */}
-        {hubTab === 'requests' && isMaster && (
+        {hubTab === 'requests' && (
           <div className="fade-in">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 12 }}>
               <div>
-                <h3 style={{ fontSize: 16, fontWeight: 800, color: '#fff' }}>Agent Feedback Requests</h3>
-                <p style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                  Manage requests for feedback sessions submitted by agents from their QA evaluations.
+                <h3 style={{ fontSize: 16, fontWeight: 800, color: '#fff', margin: 0 }}>
+                  {isMaster ? 'Specialist Coaching & Feedback Requests' : 'My Coaching Requests'}
+                </h3>
+                <p style={{ fontSize: 12.5, color: 'var(--text-secondary)', margin: '3px 0 0' }}>
+                  {isMaster
+                    ? 'Review and schedule 1-on-1 feedback sessions submitted by VA & SSD specialists.'
+                    : 'Track the status of your coaching requests and view responses from QA & Team Leadership.'}
                 </p>
               </div>
+              {!isMaster && (
+                <button type="button" className="btn-primary" style={{ padding: '8px 16px', fontSize: 12.5 }} onClick={() => setShowRequestModal(true)}>
+                  ➕ New Coaching Request
+                </button>
+              )}
             </div>
 
             {requestsLoading ? (
-              <div style={{ textAlign: 'center', padding: 60, color: '#64748b' }}>Loading feedback requests...</div>
+              <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#94a3b8' }}>⏳ Loading coaching requests…</div>
             ) : requests.length === 0 ? (
-              <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#64748b' }}>
-                <span style={{ fontSize: 32 }}>🙋‍♂️</span>
-                <p style={{ marginTop: 10, fontSize: 13 }}>No feedback requests submitted yet.</p>
+              <div className="glass-card" style={{ textAlign: 'center', padding: 50, color: '#94a3b8' }}>
+                <span style={{ fontSize: 34 }}>🙋‍♂️</span>
+                <p style={{ marginTop: 10, fontSize: 13.5 }}>
+                  {isMaster ? 'No feedback requests submitted yet.' : 'You have not submitted any coaching requests yet.'}
+                </p>
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {requests.map((request) => (
-                  <div
-                    key={request.id}
-                    className="glass-card fade-in"
-                    style={{
-                      padding: '20px 24px',
-                      borderLeft: `4px solid ${
-                        request.status === 'Completed' ? '#10b981' : request.status === 'Scheduled' ? '#b82105' : request.status === 'Declined' ? '#ef4444' : '#f59e0b'
-                      }`,
-                      position: 'relative',
-                    }}
-                  >
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', marginBottom: 12 }}>
-                      <span style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>{request.agent_name}</span>
-                      <span style={{ fontSize: 11, color: '#64748b' }}>·</span>
-                      <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                        Requested: {new Date(request.requested_at).toLocaleDateString()}
-                      </span>
-                      {request.preferred_date && (
-                        <>
-                          <span style={{ fontSize: 11, color: '#64748b' }}>·</span>
-                          <span style={{ fontSize: 11, fontWeight: 600, color: '#a78bfa' }}>
-                            Preferred Date: {request.preferred_date}
+                {requests.map((req) => {
+                  const reqColor =
+                    req.status === 'Completed'
+                      ? '#10b981'
+                      : req.status === 'Scheduled'
+                        ? '#3b82f6'
+                        : req.status === 'Declined'
+                          ? '#ef4444'
+                          : '#f59e0b'
+                  return (
+                    <div
+                      key={req.id}
+                      className="glass-card fade-in"
+                      style={{ padding: '18px 22px', borderLeft: `4px solid ${reqColor}` }}
+                    >
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+                        <span style={{ fontSize: 14.5, fontWeight: 800, color: '#fff' }}>{req.agent_name}</span>
+                        {getLobBadge(req.agent_lob)}
+                        <span style={{ fontSize: 11.5, color: '#94a3b8' }}>
+                          Requested {new Date(req.requested_at).toLocaleDateString()}
+                        </span>
+                        {req.preferred_date && (
+                          <span style={{ fontSize: 11.5, fontWeight: 600, color: '#c4b5fd' }}>
+                            · Preferred: {req.preferred_date}
                           </span>
-                        </>
+                        )}
+                        <span
+                          style={{
+                            marginLeft: 'auto',
+                            fontSize: 10.5,
+                            fontWeight: 800,
+                            color: reqColor,
+                            background: `${reqColor}1f`,
+                            border: `1px solid ${reqColor}44`,
+                            padding: '2px 9px',
+                            borderRadius: 6,
+                          }}
+                        >
+                          {req.status.toUpperCase()}
+                        </span>
+                      </div>
+
+                      {req.linked_evaluation_id && (
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.07)', borderRadius: 6, padding: '5px 10px', fontSize: 11.5, color: '#cbd5e1', marginBottom: 10 }}>
+                          <span>📋 Linked QA Evaluation:</span>
+                          <strong style={{ color: '#f87171' }}>{req.linked_eval_score}%</strong>
+                          <span style={{ color: '#64748b' }}>({req.linked_eval_date})</span>
+                          {req.linked_eval_call_id && <span style={{ color: '#94a3b8' }}>Call: {req.linked_eval_call_id}</span>}
+                        </div>
                       )}
-                      <span style={{
-                        fontSize: 10,
-                        fontWeight: 700,
-                        color: request.status === 'Completed' ? '#10b981' : request.status === 'Scheduled' ? '#b82105' : request.status === 'Declined' ? '#ef4444' : '#f59e0b',
-                        background: `${request.status === 'Completed' ? '#10b981' : request.status === 'Scheduled' ? '#b82105' : request.status === 'Declined' ? '#ef4444' : '#f59e0b'}20`,
-                        padding: '2px 8px',
-                        borderRadius: 4,
-                        marginLeft: 'auto'
-                      }}>
-                        {request.status.toUpperCase()}
-                      </span>
-                    </div>
 
-                    {request.linked_evaluation_id && (
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.06)', borderRadius: 6, padding: '6px 10px', fontSize: 11, color: '#cbd5e1', marginBottom: 12 }}>
-                        <span>📋 Linked Evaluation:</span>
-                        <span style={{ fontWeight: 800, color: '#b82105' }}>{request.linked_eval_score}%</span>
-                        <span style={{ color: '#64748b' }}>({request.linked_eval_date})</span>
-                        {request.linked_eval_call_id && <span style={{ color: '#94a3b8' }}>Call: {request.linked_eval_call_id}</span>}
+                      <div style={{ marginBottom: 12 }}>
+                        <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>
+                          Request Notes
+                        </div>
+                        <div style={{ fontSize: 12.5, color: '#e2e8f0', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
+                          &quot;{req.agent_notes}&quot;
+                        </div>
                       </div>
-                    )}
 
-                    <div style={{ marginBottom: 14 }}>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: 4 }}>Agent Request Notes</div>
-                      <div style={{ fontSize: 12, color: '#cbd5e1', lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>
-                        "{request.agent_notes}"
-                      </div>
-                    </div>
-
-                    {request.coach_notes && (
-                      <div style={{
-                        marginBottom: 14,
-                        padding: '10px 14px',
-                        background: request.status === 'Declined' ? 'rgba(239, 68, 68, 0.05)' : 'rgba(184, 33, 5, 0.05)',
-                        border: '1px solid ' + (request.status === 'Declined' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(184, 33, 5, 0.15)'),
-                        borderRadius: 8,
-                        fontSize: 12,
-                        color: request.status === 'Declined' ? '#fca5a5' : '#a5b4fc',
-                      }}>
-                        <strong>Coach Response:</strong> "{request.coach_notes}"
-                      </div>
-                    )}
-
-                    {request.status === 'Pending' && (
-                      <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: 12 }}>
-                        <button
-                          onClick={() => setDeclineRequestId(request.id)}
+                      {req.coach_notes && (
+                        <div
                           style={{
-                            background: 'rgba(239, 68, 68, 0.15)',
-                            color: '#ef4444',
-                            border: '1px solid rgba(239, 68, 68, 0.3)',
-                            padding: '6px 14px',
-                            borderRadius: 6,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            cursor: 'pointer',
+                            marginBottom: 12,
+                            padding: '10px 14px',
+                            borderRadius: 8,
+                            fontSize: 12.5,
+                            background: req.status === 'Declined' ? 'rgba(239,68,68,0.08)' : 'rgba(59,130,246,0.08)',
+                            border: `1px solid ${req.status === 'Declined' ? 'rgba(239,68,68,0.25)' : 'rgba(59,130,246,0.25)'}`,
+                            color: req.status === 'Declined' ? '#fca5a5' : '#93c5fd',
                           }}
                         >
-                          ❌ Decline Request
-                        </button>
-                        <button
-                          onClick={() => handleScheduleRequestClick(request)}
-                          style={{
-                            background: 'linear-gradient(135deg, #b82105, #4f46e5)',
-                            color: '#fff',
-                            border: 'none',
-                            padding: '6px 14px',
-                            borderRadius: 6,
-                            fontSize: 11,
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                          }}
-                        >
-                          📅 Schedule Session
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                          <strong>Coach Response:</strong> &quot;{req.coach_notes}&quot;
+                        </div>
+                      )}
+
+                      {isMaster && req.status === 'Pending' && (
+                        <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', borderTop: '1px solid rgba(255,255,255,0.06)', paddingTop: 12 }}>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            style={{ padding: '6px 14px', fontSize: 12, color: '#f87171', borderColor: 'rgba(239,68,68,0.35)' }}
+                            onClick={() => setDeclineRequestId(req.id)}
+                          >
+                            ❌ Decline Request
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            style={{ padding: '6px 16px', fontSize: 12 }}
+                            onClick={() => handleScheduleRequestClick(req)}
+                          >
+                            📅 Schedule Coaching Session
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>
         )}
       </main>
 
-      {declineRequestId !== null && (
-        <div
-          onClick={() => setDeclineRequestId(null)}
-          style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: 'rgba(5, 11, 24, 0.8)',
-            backdropFilter: 'blur(8px)',
-            zIndex: 1000,
+      {/* Modals */}
+      {showLogModal && (
+        <LogCoachingModal
+          agents={agents}
+          evals={evals}
+          prefill={logPrefill}
+          onClose={() => {
+            setShowLogModal(false)
+            setLogPrefill(null)
           }}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="glass-card"
-            style={{
-              padding: '24px 28px',
-              maxWidth: 480,
-              width: '90%',
-              borderColor: 'rgba(239, 68, 68, 0.25)',
-              background: 'rgba(10, 22, 40, 0.95)',
-              boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
-              <h3 style={{ fontSize: 16, fontWeight: 800, color: '#e2e8f0' }}>❌ Decline Feedback Request</h3>
-              <button
-                onClick={() => setDeclineRequestId(null)}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: '#94a3b8',
-                  fontSize: 16,
-                  cursor: 'pointer',
-                }}
-              >
-                ✕
-              </button>
-            </div>
+          onSaved={(msg) => {
+            showToast(msg)
+            fetchSessions()
+            fetchRequests()
+            setHubTab('coaching')
+          }}
+        />
+      )}
 
-            <form onSubmit={handleDeclineSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <div>
-                <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 6 }}>
-                  Decline Reason / Notes for Agent *
-                </label>
-                <textarea
-                  required
-                  value={declineNotes}
-                  onChange={(e) => setDeclineNotes(e.target.value)}
-                  placeholder="Explain to the agent why this request is being declined (e.g. feedback already covered, scheduled elsewhere, etc.). This will be sent to the agent."
-                  rows={4}
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    background: 'rgba(0,0,0,0.3)',
-                    border: '1px solid rgba(255, 255, 255, 0.1)',
-                    borderRadius: 6,
-                    color: '#fff',
-                    fontSize: 13,
-                    outline: 'none',
-                    resize: 'vertical',
-                  }}
-                />
-              </div>
+      {showPipModal && (
+        <InitiatePipModal
+          agents={agents}
+          onClose={() => setShowPipModal(false)}
+          onSaved={(msg) => {
+            showToast(msg)
+            fetchPipPlans()
+            setHubTab('pip')
+          }}
+        />
+      )}
 
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 8 }}>
-                <button
-                  type="button"
-                  onClick={() => setDeclineRequestId(null)}
-                  style={{
-                    background: 'transparent',
-                    border: 'none',
-                    color: '#94a3b8',
-                    fontSize: 12,
-                    cursor: 'pointer',
-                    fontWeight: 600,
-                  }}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submittingDecline || !declineNotes.trim()}
-                  style={{
-                    background: 'linear-gradient(135deg, #ef4444, #dc2626)',
-                    color: '#fff',
-                    border: 'none',
-                    padding: '8px 20px',
-                    borderRadius: 6,
-                    fontSize: 12,
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    opacity: submittingDecline || !declineNotes.trim() ? 0.6 : 1,
-                  }}
-                >
-                  {submittingDecline ? 'Declining...' : 'Decline Request'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {showRequestModal && (
+        <RequestCoachingModal
+          myEvals={evals}
+          onClose={() => setShowRequestModal(false)}
+          onSaved={(msg) => {
+            showToast(msg)
+            fetchRequests()
+            setHubTab('requests')
+          }}
+        />
       )}
 
       {editingSession && (
@@ -1831,7 +1811,10 @@ export default function CoachingPage() {
           sessionItem={editingSession}
           evals={evals}
           onClose={() => setEditingSession(null)}
-          onSaved={() => fetchSessions()}
+          onSaved={(msg) => {
+            showToast(msg)
+            fetchSessions()
+          }}
         />
       )}
 
@@ -1839,345 +1822,23 @@ export default function CoachingPage() {
         <CompleteFollowUpModal
           sessionItem={completingFollowUpSession}
           onClose={() => setCompletingFollowUpSession(null)}
-          onSaved={() => fetchSessions()}
+          onSaved={(msg) => {
+            showToast(msg)
+            fetchSessions()
+          }}
         />
       )}
-    </div>
-  )
-}
 
-function EditCoachingModal({
-  sessionItem,
-  evals,
-  onClose,
-  onSaved,
-}: {
-  sessionItem: CoachingSession
-  evals: EvaluationOption[]
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const [sessionDate, setSessionDate] = useState(sessionItem.session_date)
-  const [selectedFocus, setSelectedFocus] = useState<string[]>(
-    sessionItem.focus_areas ? sessionItem.focus_areas.split(',').map((s) => s.trim()) : []
-  )
-  const [linkedEvalId, setLinkedEvalId] = useState<string>(
-    sessionItem.linked_evaluation_id ? String(sessionItem.linked_evaluation_id) : ''
-  )
-  const [discussionNotes, setDiscussionNotes] = useState(sessionItem.discussion_notes || '')
-  const [commitmentsAgent, setCommitmentsAgent] = useState(sessionItem.commitments_agent || '')
-  const [commitmentsCoach, setCommitmentsCoach] = useState(sessionItem.commitments_coach || '')
-  const [followUpDate, setFollowUpDate] = useState(sessionItem.follow_up_date || '')
-  const [followUpStatus, setFollowUpStatus] = useState<string>(sessionItem.follow_up_status || 'Pending')
-  const [followUpNotes, setFollowUpNotes] = useState(sessionItem.follow_up_notes || '')
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState('')
-
-  const toggleFocus = (area: string) => {
-    if (selectedFocus.includes(area)) {
-      setSelectedFocus(selectedFocus.filter((a) => a !== area))
-    } else {
-      setSelectedFocus([...selectedFocus, area])
-    }
-  }
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSubmitting(true)
-    setError('')
-    try {
-      const res = await fetch('/api/coaching', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: sessionItem.id,
-          session_date: sessionDate,
-          focus_areas: selectedFocus,
-          linked_evaluation_id: linkedEvalId ? Number(linkedEvalId) : null,
-          discussion_notes: discussionNotes,
-          commitments_agent: commitmentsAgent,
-          commitments_coach: commitmentsCoach,
-          follow_up_date: followUpDate || null,
-          follow_up_status: followUpStatus,
-          follow_up_notes: followUpNotes || null,
-          follow_up_completed_at: followUpStatus === 'Completed' ? (sessionItem.follow_up_completed_at || new Date().toISOString().slice(0, 10)) : null,
-        }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Failed to update session')
-      onSaved()
-      onClose()
-    } catch (err: any) {
-      setError(err.message)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  const agentEvals = evals.filter(
-    (ev) => ev.agent_name.trim().toLowerCase() === sessionItem.agent_name.trim().toLowerCase()
-  )
-
-  return (
-    <div
-      style={{
-        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-        background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        zIndex: 1000, padding: 20
-      }}
-      onClick={onClose}
-    >
-      <div
-        className="glass-card fade-in"
-        style={{ maxWidth: 750, width: '100%', padding: 28, background: '#0a1628', border: '1px solid var(--border)', maxHeight: '90vh', overflowY: 'auto' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-          <div>
-            <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>✏️ Edit Coaching Log ({sessionItem.agent_name})</h3>
-            <p style={{ fontSize: 12, color: 'var(--text-secondary)', margin: '2px 0 0' }}>Update notes, follow-up status, and coaching commitments.</p>
-          </div>
-          <button style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 18, cursor: 'pointer' }} onClick={onClose}>✕</button>
-        </div>
-
-        {error && (
-          <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 16, color: '#ef4444', fontSize: 13 }}>
-            ❌ {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-          {/* Left Column */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Session Date *</label>
-              <input
-                type="date"
-                required
-                value={sessionDate}
-                onChange={(e) => setSessionDate(e.target.value)}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13 }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Linked QA Evaluation</label>
-              <select
-                value={linkedEvalId}
-                onChange={(e) => setLinkedEvalId(e.target.value)}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13, background: '#0a1628', color: '#fff' }}
-              >
-                <option value="">-- No Linked QA Evaluation --</option>
-                {agentEvals.map((ev) => (
-                  <option key={ev.id} value={ev.id}>
-                    {ev.eval_date} — {ev.overall_score}% {ev.call_id ? `(Call: ${ev.call_id})` : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 6 }}>Focus Areas *</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {FOCUS_AREA_OPTIONS.map((area) => {
-                  const active = selectedFocus.includes(area)
-                  return (
-                    <button
-                      type="button"
-                      key={area}
-                      onClick={() => toggleFocus(area)}
-                      style={{
-                        padding: '4px 10px', borderRadius: 14, fontSize: 11, fontWeight: 600, cursor: 'pointer',
-                        background: active ? 'rgba(167,139,250,0.25)' : 'rgba(255,255,255,0.05)',
-                        color: active ? '#a78bfa' : '#94a3b8',
-                        border: active ? '1px solid rgba(167,139,250,0.4)' : '1px solid rgba(255,255,255,0.1)',
-                      }}
-                    >
-                      {active ? '✓ ' : '+ '}{area}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Follow-up Date</label>
-              <input
-                type="date"
-                value={followUpDate}
-                onChange={(e) => setFollowUpDate(e.target.value)}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13 }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Follow-up Status</label>
-              <select
-                value={followUpStatus}
-                onChange={(e) => setFollowUpStatus(e.target.value)}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13, background: '#0a1628', color: '#fff' }}
-              >
-                <option value="Pending">⏳ Pending Follow-up</option>
-                <option value="Completed">✅ Follow-up Completed</option>
-                <option value="Rescheduled">🔄 Rescheduled</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Right Column */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Discussion Notes</label>
-              <textarea
-                value={discussionNotes}
-                onChange={(e) => setDiscussionNotes(e.target.value)}
-                rows={3}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13, resize: 'vertical' }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Agent Commitments</label>
-              <textarea
-                value={commitmentsAgent}
-                onChange={(e) => setCommitmentsAgent(e.target.value)}
-                rows={3}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13, resize: 'vertical' }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Coach Commitments</label>
-              <textarea
-                value={commitmentsCoach}
-                onChange={(e) => setCommitmentsCoach(e.target.value)}
-                rows={3}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13, resize: 'vertical' }}
-              />
-            </div>
-
-            <div>
-              <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 4 }}>Follow-up Outcome Notes</label>
-              <textarea
-                value={followUpNotes}
-                onChange={(e) => setFollowUpNotes(e.target.value)}
-                placeholder="Log outcome of follow-up meeting..."
-                rows={3}
-                className="input-field"
-                style={{ margin: 0, fontSize: 13, resize: 'vertical' }}
-              />
-            </div>
-          </div>
-
-          <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
-            <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn-primary" disabled={submitting}>{submitting ? 'Saving...' : '💾 Save Changes'}</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  )
-}
-
-function CompleteFollowUpModal({
-  sessionItem,
-  onClose,
-  onSaved,
-}: {
-  sessionItem: CoachingSession
-  onClose: () => void
-  onSaved: () => void
-}) {
-  const [notes, setNotes] = useState(sessionItem.follow_up_notes || '')
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState('')
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setSubmitting(true)
-    setError('')
-    try {
-      const res = await fetch('/api/coaching', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: sessionItem.id,
-          follow_up_status: 'Completed',
-          follow_up_notes: notes,
-          follow_up_completed_at: new Date().toISOString().slice(0, 10),
-        }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error || 'Failed to complete follow-up')
-      onSaved()
-      onClose()
-    } catch (err: any) {
-      setError(err.message)
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <div
-      style={{
-        position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-        background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(6px)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        zIndex: 1000, padding: 20
-      }}
-      onClick={onClose}
-    >
-      <div
-        className="glass-card fade-in"
-        style={{ maxWidth: 500, width: '100%', padding: 28, background: '#0a1628', border: '1px solid var(--border)' }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-          <h3 style={{ fontSize: 18, fontWeight: 800, margin: 0, color: '#10b981' }}>✅ Complete Follow-up ({sessionItem.agent_name})</h3>
-          <button style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 18, cursor: 'pointer' }} onClick={onClose}>✕</button>
-        </div>
-
-        {error && (
-          <div style={{ background: 'rgba(239,68,68,0.1)', border: '1px solid rgba(239,68,68,0.3)', borderRadius: 8, padding: '10px 14px', marginBottom: 16, color: '#ef4444', fontSize: 13 }}>
-            ❌ {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ fontSize: 13, color: '#cbd5e1' }}>
-            Scheduled Follow-up Date: <strong>{sessionItem.follow_up_date || 'N/A'}</strong>
-          </div>
-
-          <div>
-            <label style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', display: 'block', marginBottom: 6 }}>
-              Follow-up Outcome Notes / Feedback *
-            </label>
-            <textarea
-              required
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Record results of follow-up call review and commitment progress..."
-              rows={4}
-              className="input-field"
-              style={{ margin: 0, fontSize: 13, resize: 'vertical' }}
-            />
-          </div>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 10 }}>
-            <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn-primary" style={{ background: '#10b981' }} disabled={submitting}>{submitting ? 'Saving...' : '✅ Mark Completed'}</button>
-          </div>
-        </form>
-      </div>
+      {declineRequestId !== null && (
+        <DeclineRequestModal
+          requestId={declineRequestId}
+          onClose={() => setDeclineRequestId(null)}
+          onDeclined={(msg) => {
+            showToast(msg)
+            fetchRequests()
+          }}
+        />
+      )}
     </div>
   )
 }

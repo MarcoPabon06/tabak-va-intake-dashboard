@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     const userName = session.user?.name || ''
 
     let query = `
-      SELECT c.*, q.eval_date as linked_eval_date, q.overall_score as linked_eval_score, q.call_id as linked_eval_call_id
+      SELECT c.*, a.lob as agent_lob, q.eval_date as linked_eval_date, q.overall_score as linked_eval_score, q.call_id as linked_eval_call_id
       FROM coaching_sessions c
       INNER JOIN agents a ON c.agent_name = a.name
       LEFT JOIN qa_evaluations q ON c.linked_evaluation_id = q.id

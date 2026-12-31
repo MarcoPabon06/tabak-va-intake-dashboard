@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
         : ['VA', 'SSD', 'APPS']
 
     let query = `
-      SELECT p.*
+      SELECT p.*, a.lob as agent_lob
       FROM pip_plans p
       INNER JOIN agents a ON p.agent_name = a.name
       WHERE a.active = 1

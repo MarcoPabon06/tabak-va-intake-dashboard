@@ -29,7 +29,7 @@ export async function GET(req: NextRequest) {
         : ['VA', 'SSD', 'APPS']
 
     let query = `
-      SELECT r.*, q.eval_date as linked_eval_date, q.overall_score as linked_eval_score, q.call_id as linked_eval_call_id
+      SELECT r.*, a.lob as agent_lob, q.eval_date as linked_eval_date, q.overall_score as linked_eval_score, q.call_id as linked_eval_call_id
       FROM coaching_requests r
       INNER JOIN agents a ON r.agent_name = a.name
       LEFT JOIN qa_evaluations q ON r.linked_evaluation_id = q.id
